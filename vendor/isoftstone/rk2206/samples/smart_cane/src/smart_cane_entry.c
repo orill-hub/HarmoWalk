@@ -12,17 +12,37 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  *
- * 智能拐杖 — 主入口 v0.3
+ * 智能拐杖 — 主入口 v0.4
  *
  * 功能：
  *   - BH1750 光照 + RGB LED 自动照明
- *   - ADC 按键（K3/K4/K5/K6）：短按=状态 / 长按=SOS
+ *   - ADC 按键（K3/K4/K5/K6）：短按=状态查询 / 长按=SOS 报警
+ *   - 蜂鸣器 + 震动马达 + 分级报警（alarm_tick 驱动）
+ *   - LCD 状态显示（电量/WiFi/光照/距离）
  */
 
 #include "smart_cane.h"
 #include "bh1750.h"
 #include "rgb_led.h"
 #include "button.h"
+#include "alarm.h"
+#include "display.h"
+
+/* 长按切换报警级别（用于演示所有报警模式） */
+static AlarmLevel g_demo_cycle = ALARM_NONE;
+
+static void cycle_alarm_demo(void)
+{
+    switch (g_demo_cycle) {
+        case ALARM_NONE:    alarm_set_level(ALARM_LOW);   g_demo_cycle = ALARM_LOW;   break;
+        case ALARM_LOW:     alarm_set_level(ALARM_MED);   g_demo_cycle = ALARM_MED;   break;
+        case ALARM_MED:     alarm_set_level(ALARM_HIGH);  g_demo_cycle = ALARM_HIGH;  break;
+        case ALARM_HIGH:    alarm_set_level(ALARM_SOS);   g_demo_cycle = ALARM_SOS;   break;
+        default:            alarm_set_level(ALARM_NONE);  g_demo_cycle = ALARM_NONE;  break;
+    }
+    const char *names[] = {"OFF", "LOW", "MED", "HIGH", "SOS"};
+    CANE_LOGI("Cane", "Alarm: %s", names[g_demo_cycle]);
+}
 
 static void cane_main_task(void *arg)
 {
@@ -31,14 +51,17 @@ static void cane_main_task(void *arg)
     int error_count = 0;
     uint32_t tick = 0;
 
-    CANE_LOGI("Cane", "=== Smart Cane v0.3 ===");
+    CANE_LOGI("Cane", "=== Smart Cane v0.4 ===");
 
+    /* 初始化所有模块 */
     bh1750_init();
     rgb_led_init();
     button_init();
+    alarm_init();
+    display_init();
 
     while (1) {
-        /* 传感器（每秒） */
+        /* --- 传感器（每秒） --- */
         if (tick % 50 == 0) {
             ret = bh1750_read_lux(&lux);
             if (ret == BH1750_OK) {
@@ -50,11 +73,17 @@ static void cane_main_task(void *arg)
                 }
             } else {
                 error_count++;
-                if (error_count > 10) break;
+                if (error_count > 10) {
+                    CANE_LOGE("Cane", "BH1750 failed >10 times, stopping");
+                    break;
+                }
             }
+
+            /* 更新 LCD 显示 */
+            display_show_status((float)lux, rgb_led_is_on());
         }
 
-        /* 按键扫描 */
+        /* --- 按键扫描 --- */
         KeyID key_id = KEY_NONE;
         ButtonEvent btn = button_scan(&key_id);
 
@@ -63,13 +92,17 @@ static void cane_main_task(void *arg)
             const char *key_name = key_id > 0 && key_id < 5 ? key_names[key_id] : "?";
 
             if (btn == BUTTON_EVENT_SHORT_CLICK) {
-                CANE_LOGI("Key", "%s short press - Lux: %.1f LED:%s",
-                    key_name, lux, rgb_led_is_on() ? "ON" : "OFF");
+                CANE_LOGI("Key", "%s short press - Lux: %.1f LED:%s Alarm:%d",
+                    key_name, lux, rgb_led_is_on() ? "ON" : "OFF",
+                    alarm_get_level());
             } else {
                 CANE_LOGI("Key", "%s LONG PRESS - SOS!", key_name);
-                /* TODO: 蜂鸣器 + GPS + WiFi SOS */
+                alarm_set_level(ALARM_SOS);
             }
         }
+
+        /* --- 报警 tick --- */
+        alarm_tick();
 
         LOS_Msleep(20);
         tick++;

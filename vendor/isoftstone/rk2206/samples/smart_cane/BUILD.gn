@@ -6,10 +6,16 @@ static_library("smart_cane") {
         "drivers/bh1750/bh1750.c",
         "drivers/rgb_led/rgb_led.c",
         "drivers/button/button.c",
+        "drivers/buzzer/buzzer.c",
+        "drivers/vibrator/vibrator.c",
+        "drivers/alarm/alarm.c",
+        "drivers/lcd/lcd.c",
+        "drivers/display/display.c",
     ]
 
     include_dirs = [
         "include",
+        "drivers/lcd",
         "//utils/native/lite/include",
         "//base/iot_hardware/peripheral/interfaces/kits",
         "//kernel/liteos_m/components/shell/include",
