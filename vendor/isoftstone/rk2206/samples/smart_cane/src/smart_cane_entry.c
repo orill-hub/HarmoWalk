@@ -12,7 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  *
- * 智能拐杖 — 主入口 v0.4
+ * 智能拐杖 — 主入口 v0.5
  *
  * 功能：
  *   - BH1750 光照 + RGB LED 自动照明
@@ -20,6 +20,7 @@
  *   - 蜂鸣器 + 震动马达 + 分级报警（alarm_tick 驱动）
  *   - LCD 状态显示（电量/WiFi/光照/距离）
  *   - MPU6050 跌倒检测（加速度+姿态+防误报）
+ *   - 人体感应传感器（有人检测 + 联动灯光）
  */
 
 #include "smart_cane.h"
@@ -29,6 +30,7 @@
 #include "alarm.h"
 #include "display.h"
 #include "fall_detect.h"
+#include "body_sensor.h"
 
 static void cane_main_task(void *arg)
 {
@@ -37,7 +39,7 @@ static void cane_main_task(void *arg)
     int error_count = 0;
     uint32_t tick = 0;
 
-    CANE_LOGI("Cane", "=== Smart Cane v0.4 ===");
+    CANE_LOGI("Cane", "=== Smart Cane v0.5 ===");
 
     /* 初始化所有模块 */
     bh1750_init();
@@ -46,6 +48,7 @@ static void cane_main_task(void *arg)
     alarm_init();
     display_init();
     fall_detect_init();
+    body_sensor_init();
 
     while (1) {
         /* --- 传感器（每秒） --- */
@@ -99,6 +102,15 @@ static void cane_main_task(void *arg)
         /* --- 跌倒检测 --- */
         fall_detect_tick();
 
+        /* --- 人体感应 --- */
+        if (body_sensor_check()) {
+            CANE_LOGI("Cane", "Body detected! (total: %u)", body_sensor_get_count());
+            /* 暗 → 有人时立即开灯（不用等 BH1750 轮询） */
+            if (bh1750_is_night() && !rgb_led_is_on()) {
+                rgb_led_night_on();
+            }
+        }
+
         LOS_Msleep(20);
         tick++;
     }
@@ -110,7 +122,7 @@ void smart_cane_entry(void)
     TSK_INIT_PARAM_S task = {0};
 
     task.pfnTaskEntry = (TSK_ENTRY_FUNC)cane_main_task;
-    task.uwStackSize  = TASK_STACK_MEDIUM;
+    task.uwStackSize  = 8192;
     task.pcName       = "smart cane";
     task.usTaskPrio   = TASK_PRIO_NORMAL;
 

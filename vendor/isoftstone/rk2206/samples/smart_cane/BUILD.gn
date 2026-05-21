@@ -13,6 +13,7 @@ static_library("smart_cane") {
         "drivers/display/display.c",
         "drivers/mpu6050/mpu6050.c",
         "drivers/fall_detect/fall_detect.c",
+        "drivers/body_sensor/body_sensor.c",
     ]
 
     include_dirs = [
