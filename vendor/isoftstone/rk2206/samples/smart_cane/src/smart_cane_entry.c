@@ -92,9 +92,14 @@ static void cane_main_task(void *arg)
             const char *key_name = key_id > 0 && key_id < 5 ? key_names[key_id] : "?";
 
             if (btn == BUTTON_EVENT_SHORT_CLICK) {
-                CANE_LOGI("Key", "%s short press - Lux: %.1f LED:%s Alarm:%d",
-                    key_name, lux, rgb_led_is_on() ? "ON" : "OFF",
-                    alarm_get_level());
+                if (alarm_get_level() != ALARM_NONE) {
+                    /* 报警中 → 短按取消 */
+                    CANE_LOGI("Key", "%s cancel alarm", key_name);
+                    alarm_set_level(ALARM_NONE);
+                } else {
+                    CANE_LOGI("Key", "%s short press - Lux: %.1f LED:%s",
+                        key_name, lux, rgb_led_is_on() ? "ON" : "OFF");
+                }
             } else {
                 CANE_LOGI("Key", "%s LONG PRESS - SOS!", key_name);
                 alarm_set_level(ALARM_SOS);

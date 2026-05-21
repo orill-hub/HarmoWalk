@@ -11,7 +11,13 @@
 #include "alarm.h"
 #include "buzzer.h"
 #include "vibrator.h"
+#include "rgb_led.h"
 #include "smart_cane.h"
+
+/* 报警时 LED 闪烁红色 */
+#define ALARM_LED_R    99
+#define ALARM_LED_G    0
+#define ALARM_LED_B    0
 
 #define TICK_MS         20      // 主循环周期
 #define MS_TO_TICKS(ms) ((ms) / TICK_MS)
@@ -108,6 +114,13 @@ static void alarm_stop_output(void)
 {
     buzzer_off();
     vibrator_off();
+    rgb_led_set_color(0, 0, 0);   // 关灯（报警期间由报警模块控制）
+}
+
+/* 打开报警灯光（红色） */
+static void alarm_led_on(void)
+{
+    rgb_led_set_color(ALARM_LED_R, ALARM_LED_G, ALARM_LED_B);
 }
 
 /* 进入 ON 相位 */
@@ -119,6 +132,7 @@ static void phase_enter_on(const AlarmPattern *p)
     if (p->vibratorDuty > 0) {
         vibrator_on(p->vibratorDuty);
     }
+    alarm_led_on();                             // 红灯亮
     g_alarm.phase = PHASE_ON;
     g_alarm.remainTicks = MS_TO_TICKS(p->beepOnMs);
     if (g_alarm.remainTicks < 1) g_alarm.remainTicks = 1;
@@ -140,6 +154,7 @@ static void phase_enter_sos_dot(void)
     if (PATTERN_SOS.vibratorDuty > 0) {
         vibrator_on(PATTERN_SOS.vibratorDuty);
     }
+    alarm_led_on();                             // 红灯亮
     g_alarm.phase = PHASE_ON;
     g_alarm.remainTicks = MS_TO_TICKS(SOS_DOT_MS);
 }
@@ -151,6 +166,7 @@ static void phase_enter_sos_dash(void)
     if (PATTERN_SOS.vibratorDuty > 0) {
         vibrator_on(PATTERN_SOS.vibratorDuty);
     }
+    alarm_led_on();                             // 红灯亮
     g_alarm.phase = PHASE_ON;
     g_alarm.remainTicks = MS_TO_TICKS(SOS_DASH_MS);
 }
