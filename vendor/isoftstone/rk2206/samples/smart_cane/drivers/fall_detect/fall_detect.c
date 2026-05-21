@@ -24,14 +24,14 @@
 
 /* ---------- 可调阈值 ---------- */
 #define FREE_FALL_G         0.35f   // 自由落体阈值 (g)
-#define IMPACT_G            3.0f    // 撞击阈值 (g)
+#define IMPACT_G            3.0f    // 撞击阈值 (g)   (±4g 量程可测到)
 #define TILT_ANGLE          45.0f   // 倾斜角度阈值 (°)
 #define CANCEL_ANGLE        30.0f   // 取消报警角度 (°)
 #define CONFIRM_TICKS       100     // 2 秒确认窗口 (20ms × 100)
-#define SAMPLE_INTERVAL     3       // 每 3 个 tick 采样一次 (~60Hz)
+#define FREE_FALL_TIMEOUT   20      // 自由落体超时 (20 ticks = 0.4s)
 
-/* ---------- 加速度灵敏度 ---------- */
-#define ACCEL_SCALE         16384.0f
+/* ---------- 加速度灵敏度 (±4g → 8192 LSB/g) ---------- */
+#define ACCEL_SCALE         8192.0f
 
 /* ---------- 状态机 ---------- */
 typedef enum {
@@ -50,9 +50,10 @@ static const char *FALL_STATE_NAMES[] = {
 typedef struct {
     FallState   state;
     int         timer;          // 当前状态计时
-    int         sampleTick;     // 降采样计数器
     float       accelMag;       // 当前加速度模值 (g)
     float       pitch, roll;    // 当前姿态角
+    short       rawAccel[3];    // 最新的加速度原始值
+    int         rawState;       // 当前状态编号 (用于外部显示)
 } FallCtx;
 
 static FallCtx g_fall = {
@@ -62,15 +63,14 @@ static FallCtx g_fall = {
 
 /* ---------- 工具函数 ---------- */
 
-/* 读取加速度并计算模值 */
+/* 读取加速度并计算模值，同时保存原始值 */
 static float read_magnitude(void)
 {
-    short accel[3];
-    mpu6050_read_accel(accel);
+    mpu6050_read_accel(g_fall.rawAccel);
 
-    float ax = (float)accel[0] / ACCEL_SCALE;
-    float ay = (float)accel[1] / ACCEL_SCALE;
-    float az = (float)accel[2] / ACCEL_SCALE;
+    float ax = (float)g_fall.rawAccel[0] / ACCEL_SCALE;
+    float ay = (float)g_fall.rawAccel[1] / ACCEL_SCALE;
+    float az = (float)g_fall.rawAccel[2] / ACCEL_SCALE;
 
     return sqrtf(ax * ax + ay * ay + az * az);
 }
@@ -105,7 +105,7 @@ static void process_free_fall(void)
 
     /* 超时 — 可能只是扔了一下拐杖 */
     g_fall.timer++;
-    if (g_fall.timer > 50) {  // ~1秒 (50×20ms)
+    if (g_fall.timer > FREE_FALL_TIMEOUT) {
         g_fall.state = ST_IDLE;
         CANE_LOGI("Fall", "FREE_FALL timeout, back to IDLE");
     }
@@ -177,34 +177,13 @@ void fall_detect_init(void)
     mpu6050_init();
     g_fall.state = ST_IDLE;
     g_fall.timer = 0;
-    g_fall.sampleTick = 0;
     CANE_LOGI("FallDetect", "init OK");
 }
 
 void fall_detect_tick(void)
 {
-    /* 降采样：每 3 个 tick 读一次传感器 (~60Hz) */
-    g_fall.sampleTick++;
-    if (g_fall.sampleTick < SAMPLE_INTERVAL) {
-        return;
-    }
-    g_fall.sampleTick = 0;
-
-    /* 读取加速度模值 */
+    /* 每个 tick 读取加速度模值 */
     g_fall.accelMag = read_magnitude();
-
-#if SMART_CANE_DEBUG
-    /* 每隔一段时间打印状态 */
-    static int printTick = 0;
-    printTick++;
-    if (printTick >= 100) {  // 每 ~2 秒打印一次
-        printTick = 0;
-        read_angles();
-        CANE_LOGI("Fall", "state=%s mag=%.2fg pitch=%.1f roll=%.1f",
-            FALL_STATE_NAMES[g_fall.state],
-            g_fall.accelMag, g_fall.pitch, g_fall.roll);
-    }
-#endif
 
     /* 状态机 */
     switch (g_fall.state) {
@@ -214,9 +193,21 @@ void fall_detect_tick(void)
         case ST_PRE_ALARM:  process_pre_alarm();   break;
         case ST_ALARMED:    process_alarmed();     break;
     }
+
+    g_fall.rawState = (int)g_fall.state;
 }
 
 bool fall_detect_is_fallen(void)
 {
     return g_fall.state == ST_ALARMED;
+}
+
+/* 导出最新数据供显示和打印 */
+void fall_detect_get_data(short accel[3], float *mag, float *pitch, float *roll, int *state)
+{
+    if (accel)  { accel[0] = g_fall.rawAccel[0]; accel[1] = g_fall.rawAccel[1]; accel[2] = g_fall.rawAccel[2]; }
+    if (mag)    *mag   = g_fall.accelMag;
+    if (pitch)  *pitch = g_fall.pitch;
+    if (roll)   *roll  = g_fall.roll;
+    if (state)  *state = g_fall.rawState;
 }

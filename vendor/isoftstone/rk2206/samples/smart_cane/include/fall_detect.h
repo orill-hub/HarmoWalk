@@ -11,9 +11,13 @@
 #define __FALL_DETECT_H__
 
 #include <stdbool.h>
+#include <stdint.h>
 
 void fall_detect_init(void);
 void fall_detect_tick(void);    // 每 20ms 调用一次
 bool fall_detect_is_fallen(void);  // 是否已确认跌倒
+
+/* 导出最新传感器数据（供显示和串口打印） */
+void fall_detect_get_data(short accel[3], float *mag, float *pitch, float *roll, int *state);
 
 #endif /* __FALL_DETECT_H__ */

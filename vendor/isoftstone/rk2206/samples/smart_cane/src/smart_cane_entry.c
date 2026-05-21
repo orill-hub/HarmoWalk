@@ -12,15 +12,16 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  *
- * 智能拐杖 — 主入口 v0.5
+ * 智能拐杖 — 主入口 v0.6
  *
  * 功能：
  *   - BH1750 光照 + RGB LED 自动照明
  *   - ADC 按键（K3/K4/K5/K6）：短按=状态查询 / 长按=SOS 报警
  *   - 蜂鸣器 + 震动马达 + 分级报警（alarm_tick 驱动）
- *   - LCD 状态显示（电量/WiFi/光照/距离）
+ *   - LCD 状态显示（光照/加速度/姿态/报警状态）
  *   - MPU6050 跌倒检测（加速度+姿态+防误报）
  *   - 人体感应传感器（有人检测 + 联动灯光）
+ *   - 防跌倒预警（有人+倾斜→提前低级别报警）
  */
 
 #include "smart_cane.h"
@@ -32,6 +33,9 @@
 #include "fall_detect.h"
 #include "body_sensor.h"
 
+/* 防跌倒：人体感应触发 + 倾斜角度过大 → 提前预警 */
+#define PREVENT_TILT_ANGLE  35.0f   // 倾斜超过此角度且有人 → 预警
+
 static void cane_main_task(void *arg)
 {
     uint32_t ret;
@@ -39,7 +43,7 @@ static void cane_main_task(void *arg)
     int error_count = 0;
     uint32_t tick = 0;
 
-    CANE_LOGI("Cane", "=== Smart Cane v0.5 ===");
+    CANE_LOGI("Cane", "=== Smart Cane v0.6 ===");
 
     /* 初始化所有模块 */
     bh1750_init();
@@ -68,9 +72,6 @@ static void cane_main_task(void *arg)
                     break;
                 }
             }
-
-            /* 更新 LCD 显示 */
-            display_show_status((float)lux, rgb_led_is_on());
         }
 
         /* --- 按键扫描 --- */
@@ -83,12 +84,10 @@ static void cane_main_task(void *arg)
 
             if (btn == BUTTON_EVENT_SHORT_CLICK) {
                 if (alarm_get_level() != ALARM_NONE) {
-                    /* 报警中 → 短按取消 */
                     CANE_LOGI("Key", "%s cancel alarm", key_name);
                     alarm_set_level(ALARM_NONE);
                 } else {
-                    CANE_LOGI("Key", "%s short press - Lux: %.1f LED:%s",
-                        key_name, lux, rgb_led_is_on() ? "ON" : "OFF");
+                    CANE_LOGI("Key", "%s short press", key_name);
                 }
             } else {
                 CANE_LOGI("Key", "%s LONG PRESS - SOS!", key_name);
@@ -96,20 +95,55 @@ static void cane_main_task(void *arg)
             }
         }
 
-        /* --- 报警 tick --- */
-        alarm_tick();
-
-        /* --- 跌倒检测 --- */
+        /* --- 跌倒检测（每个 tick 执行） --- */
         fall_detect_tick();
 
-        /* --- 人体感应 --- */
+        /* --- 人体感应 + 防跌倒预警 --- */
         if (body_sensor_check()) {
             CANE_LOGI("Cane", "Body detected! (total: %u)", body_sensor_get_count());
-            /* 暗 → 有人时立即开灯（不用等 BH1750 轮询） */
             if (bh1750_is_night() && !rgb_led_is_on()) {
                 rgb_led_night_on();
             }
         }
+
+        /* 防跌倒：检测到人且倾斜角度大 → 提前预警（MED） */
+        if (alarm_get_level() == ALARM_NONE && body_sensor_get_count() > 0) {
+            short accel[3];
+            float mag, pitch, roll;
+            int state;
+            fall_detect_get_data(accel, &mag, &pitch, &roll, &state);
+
+            if (fabsf(pitch) > PREVENT_TILT_ANGLE || fabsf(roll) > PREVENT_TILT_ANGLE) {
+                /* 有人+倾斜大 → 轻度预警 */
+                alarm_set_level(ALARM_LOW);
+                CANE_LOGI("Cane", "Fall prevent: tilt %.1f/%.1f", pitch, roll);
+            }
+        }
+
+        /* --- 串口实时输出加速度（每 200ms = 每 10 tick） --- */
+        if (tick % 10 == 0) {
+            short accel[3];
+            float mag, pitch, roll;
+            int state;
+            fall_detect_get_data(accel, &mag, &pitch, &roll, &state);
+
+            const char *st[] = {"IDLE","FALL","HIT","CHK","WAIT","ALARM"};
+            const char *sn = state >= 0 && state <= 5 ? st[state] : "?";
+
+            printf("[ACC] ax=%4d ay=%4d az=%4d | mag=%.2fg | pitch=%.1f roll=%.1f | %s\n",
+                accel[0], accel[1], accel[2], mag, pitch, roll, sn);
+
+            /* 更新 LCD */
+            display_show_accel(mag, pitch, roll, sn);
+        }
+
+        /* 更新 LCD 基础状态（每秒） */
+        if (tick % 50 == 0) {
+            display_show_status((float)lux, rgb_led_is_on());
+        }
+
+        /* --- 报警 tick --- */
+        alarm_tick();
 
         LOS_Msleep(20);
         tick++;

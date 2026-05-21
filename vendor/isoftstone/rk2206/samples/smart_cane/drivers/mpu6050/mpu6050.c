@@ -22,8 +22,8 @@
 
 #define MPU6050_I2C_PORT    EI2C0_M2
 
-/* 加速度灵敏度：±2g → 16384 LSB/g */
-#define ACCEL_SCALE          16384.0f
+/* 加速度灵敏度：±4g → 8192 LSB/g */
+#define ACCEL_SCALE          8192.0f
 
 /*
  * I2C 读取一段寄存器
@@ -57,7 +57,7 @@ void mpu6050_init(void)
     mpu6050_write_reg(0x6B, 0x00);  // 唤醒
     mpu6050_write_reg(0x1A, 0x04);  // 低通滤波
     mpu6050_write_reg(0x1B, 0x00);  // 陀螺仪 ±250°/s
-    mpu6050_write_reg(0x1C, 0x00);  // 加速度 ±2g
+    mpu6050_write_reg(0x1C, 0x08);  // 加速度 ±4g
 
     printf("[MPU6050] Init OK\n");
 }

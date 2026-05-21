@@ -12,11 +12,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#include <stdio.h>
+#include <string.h>
 #include "iot_errno.h"
 #include "iot_gpio.h"
 #include "iot_spi.h"
 #include "lcd.h"
 #include "lcd_font.h"
+#include "los_task.h"
 
 /* 是否启用SPI通信
  * 0 => 禁用SPI，使用gpio模拟SPI通信
