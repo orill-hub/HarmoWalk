@@ -1,0 +1,21 @@
+# Copyright (c) 2026 SmartCane Team
+
+static_library("smart_cane") {
+    sources = [
+        "src/smart_cane_entry.c",
+        "drivers/bh1750/bh1750.c",
+        "drivers/rgb_led/rgb_led.c",
+        "drivers/button/button.c",
+    ]
+
+    include_dirs = [
+        "include",
+        "//utils/native/lite/include",
+        "//base/iot_hardware/peripheral/interfaces/kits",
+        "//kernel/liteos_m/components/shell/include",
+    ]
+
+    deps = [
+        "//device/rockchip/hardware:hardware",
+    ]
+}
