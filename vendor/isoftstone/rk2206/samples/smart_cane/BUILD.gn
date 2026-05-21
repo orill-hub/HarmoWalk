@@ -11,11 +11,14 @@ static_library("smart_cane") {
         "drivers/alarm/alarm.c",
         "drivers/lcd/lcd.c",
         "drivers/display/display.c",
+        "drivers/mpu6050/mpu6050.c",
+        "drivers/fall_detect/fall_detect.c",
     ]
 
     include_dirs = [
         "include",
         "drivers/lcd",
+        "drivers/mpu6050",
         "//utils/native/lite/include",
         "//base/iot_hardware/peripheral/interfaces/kits",
         "//kernel/liteos_m/components/shell/include",
@@ -23,5 +26,9 @@ static_library("smart_cane") {
 
     deps = [
         "//device/rockchip/hardware:hardware",
+    ]
+
+    libs = [
+        "m",
     ]
 }

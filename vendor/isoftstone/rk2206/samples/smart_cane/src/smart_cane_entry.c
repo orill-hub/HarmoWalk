@@ -19,6 +19,7 @@
  *   - ADC 按键（K3/K4/K5/K6）：短按=状态查询 / 长按=SOS 报警
  *   - 蜂鸣器 + 震动马达 + 分级报警（alarm_tick 驱动）
  *   - LCD 状态显示（电量/WiFi/光照/距离）
+ *   - MPU6050 跌倒检测（加速度+姿态+防误报）
  */
 
 #include "smart_cane.h"
@@ -27,22 +28,7 @@
 #include "button.h"
 #include "alarm.h"
 #include "display.h"
-
-/* 长按切换报警级别（用于演示所有报警模式） */
-static AlarmLevel g_demo_cycle = ALARM_NONE;
-
-static void cycle_alarm_demo(void)
-{
-    switch (g_demo_cycle) {
-        case ALARM_NONE:    alarm_set_level(ALARM_LOW);   g_demo_cycle = ALARM_LOW;   break;
-        case ALARM_LOW:     alarm_set_level(ALARM_MED);   g_demo_cycle = ALARM_MED;   break;
-        case ALARM_MED:     alarm_set_level(ALARM_HIGH);  g_demo_cycle = ALARM_HIGH;  break;
-        case ALARM_HIGH:    alarm_set_level(ALARM_SOS);   g_demo_cycle = ALARM_SOS;   break;
-        default:            alarm_set_level(ALARM_NONE);  g_demo_cycle = ALARM_NONE;  break;
-    }
-    const char *names[] = {"OFF", "LOW", "MED", "HIGH", "SOS"};
-    CANE_LOGI("Cane", "Alarm: %s", names[g_demo_cycle]);
-}
+#include "fall_detect.h"
 
 static void cane_main_task(void *arg)
 {
@@ -59,6 +45,7 @@ static void cane_main_task(void *arg)
     button_init();
     alarm_init();
     display_init();
+    fall_detect_init();
 
     while (1) {
         /* --- 传感器（每秒） --- */
@@ -108,6 +95,9 @@ static void cane_main_task(void *arg)
 
         /* --- 报警 tick --- */
         alarm_tick();
+
+        /* --- 跌倒检测 --- */
+        fall_detect_tick();
 
         LOS_Msleep(20);
         tick++;
