@@ -20,6 +20,11 @@
  *   K4 (DOWN):  ~1.2V   → 1.0V ~ 1.5V
  *   K3 (LEFT):  ~2.5V   → 1.5V ~ 3.2V
  *   无按键:              → > 3.2V
+ *
+ * 消抖策略：
+ *   按下/切换：连续 PRESS_CONFIRM 次非 KEY_NONE 才确认
+ *   松开：连续 RELEASE_DEBOUNCE 次 KEY_NONE 才确认
+ *   按住中切到另一按键：连续 PRESS_CONFIRM 次不同按键立即切换（绕过松开消抖）
  */
 
 #include <stdio.h>
@@ -38,10 +43,17 @@
 #define V_RIGHT_MIN  0.50
 #define V_UP_MAX     0.50
 
+/* 消抖参数 */
+#define PRESS_CONFIRM       3   // 连续 3 次非 KEY_NONE 确认按下或切换按键
+#define RELEASE_DEBOUNCE    50  // 连续 50 次 KEY_NONE 才算松开 (1000ms)
+
 /* 按键状态 */
 static KeyID g_current_key = KEY_NONE;
-static uint32_t g_press_count = 0;  // 按下持续次数
+static uint32_t g_press_count = 0;      // 按住累计 tick
+static int g_press_confirm = 0;         // 按下/切换消抖计数
 static bool g_long_triggered = false;
+static int g_release_count = 0;         // 松开消抖计数
+static bool g_new_press_flag = false;   // 新按键按下标记（每按一次只置位一次）
 
 /***************************************************************
  * adc_get_voltage
@@ -81,10 +93,29 @@ void button_init(void)
 }
 
 /***************************************************************
+ * button_is_pressed
+ * 说明: 返回当前按键状态机是否处于"按住"状态
+ ***************************************************************/
+bool button_is_pressed(void)
+{
+    return g_current_key != KEY_NONE;
+}
+
+/***************************************************************
+ * button_was_new_press
+ * 说明: 返回自上次调用以来是否有新按键被确认按下（单次有效）
+ *       用于检测"用户新按了一个键"的边缘事件
+ ***************************************************************/
+bool button_was_new_press(void)
+{
+    bool ret = g_new_press_flag;
+    g_new_press_flag = false;  // 读取后自动清除
+    return ret;
+}
+
+/***************************************************************
  * button_scan
- * 说明: 轮询按键状态
- *       每次调用读取 ADC → 判断按键 → 消抖 → 计时
- *       返回事件类型，key_id 输出按键编号
+ * 说明: 每 ~20ms 调用一次，驱动按键状态机
  ***************************************************************/
 ButtonEvent button_scan(KeyID *key_id)
 {
@@ -97,38 +128,67 @@ ButtonEvent button_scan(KeyID *key_id)
         *key_id = key;
     }
 
-    if (key == KEY_NONE) {
-        /* 无按键按下 */
-        if (g_current_key != KEY_NONE) {
-            /* 之前有按键，刚松开 */
-            if (!g_long_triggered) {
-                /* 短按 */
-                event = BUTTON_EVENT_SHORT_CLICK;
+    if (g_current_key != KEY_NONE) {
+        /* === 已确认有键按住 === */
+
+        if (key == KEY_NONE) {
+            /* 当前 tick 读到 KEY_NONE → 累计松开计数 */
+            g_release_count++;
+            if (g_release_count >= RELEASE_DEBOUNCE) {
+                /* 确认松开 */
+                if (!g_long_triggered) {
+                    event = BUTTON_EVENT_SHORT_CLICK;
+                }
+                g_current_key = KEY_NONE;
+                g_press_count = 0;
+                g_long_triggered = false;
+                g_release_count = 0;
+                g_press_confirm = 0;
+                return event;
             }
-            g_current_key = KEY_NONE;
-            g_press_count = 0;
-            g_long_triggered = false;
+        } else if (key != g_current_key) {
+            /* 读到不同按键 → 用 PRESS_CONFIRM 消抖后立即切换 */
+            g_press_confirm++;
+            if (g_press_confirm >= PRESS_CONFIRM) {
+                /* 确认切到新按键 */
+                g_current_key = KEY_NONE;   // 先释放旧键
+                g_press_count = 0;
+                g_long_triggered = false;
+                g_release_count = 0;
+                g_press_confirm = 0;
+                /* 下一 tick 从空闲态重新进入，自动识别新键 */
+            }
+            /* 消抖中：不计数（不算按住），防止噪声打到错误按键导致计数器涨 */
+            return BUTTON_EVENT_NONE;
+        } else {
+            /* 同一按键 → 清零松开和切换计数 */
+            g_release_count = 0;
+            g_press_confirm = 0;
+        }
+
+        /* 按住期间每 tick 都计数（不受 KEY_NONE 噪声影响） */
+        g_press_count++;
+        if (!g_long_triggered && g_press_count >= LONG_PRESS_LOOP_COUNT) {
+            g_long_triggered = true;
+            event = BUTTON_EVENT_LONG_PRESS;
         }
         return event;
     }
 
-    /* 有按键按下 */
-    if (key != g_current_key) {
-        /* 新按键（或从无到有），重置计时 */
-        g_current_key = key;
-        g_press_count = 0;
-        g_long_triggered = false;
-        return BUTTON_EVENT_NONE;  // 等待消抖
+    /* === 空闲态：等待按键按下 === */
+    if (key != KEY_NONE) {
+        g_press_confirm++;
+        if (g_press_confirm >= PRESS_CONFIRM) {
+            g_current_key = key;        // 锁定当前按键
+            g_press_count = 0;
+            g_long_triggered = false;
+            g_release_count = 0;
+            g_press_confirm = 0;
+            g_new_press_flag = true;    // 标记新按键按下
+        }
+    } else {
+        g_press_confirm = 0;
     }
 
-    /* 同一个按键持续按下 */
-    g_press_count++;
-
-    if (!g_long_triggered && g_press_count >= LONG_PRESS_LOOP_COUNT) {
-        /* 达到长按条件 */
-        g_long_triggered = true;
-        event = BUTTON_EVENT_LONG_PRESS;
-    }
-
-    return event;
+    return BUTTON_EVENT_NONE;
 }

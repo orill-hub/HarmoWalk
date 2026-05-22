@@ -50,7 +50,8 @@ static const char *FALL_STATE_NAMES[] = {
 typedef struct {
     FallState   state;
     int         timer;          // 当前状态计时
-    float       accelMag;       // 当前加速度模值 (g)
+    float       accelMag;       // 当前加速度模值 (g) — 滤波后（用于 FREE_FALL 判定）
+    float       accelMagRaw;    // 当前加速度模值 (g) — 原始值（用于 IMPACT 判定）
     float       pitch, roll;    // 当前姿态角
     short       rawAccel[3];    // 最新的加速度原始值
     int         rawState;       // 当前状态编号 (用于外部显示)
@@ -63,8 +64,12 @@ static FallCtx g_fall = {
 
 /* ---------- 工具函数 ---------- */
 
-/* 读取加速度并计算模值，同时保存原始值 */
-static float read_magnitude(void)
+/* 一阶低通滤波系数 */
+#define LP_ALPHA    0.3f        // 新读数权重
+static float g_mag_filtered = 1.0f; // 滤波后的模值
+
+/* 读取加速度并计算模值，同时保存滤波后和原始两个值 */
+static void read_magnitude(void)
 {
     mpu6050_read_accel(g_fall.rawAccel);
 
@@ -72,7 +77,13 @@ static float read_magnitude(void)
     float ay = (float)g_fall.rawAccel[1] / ACCEL_SCALE;
     float az = (float)g_fall.rawAccel[2] / ACCEL_SCALE;
 
-    return sqrtf(ax * ax + ay * ay + az * az);
+    float raw = sqrtf(ax * ax + ay * ay + az * az);
+
+    /* 一阶低通：g_filtered = α * raw + (1-α) * g_filtered */
+    g_mag_filtered = LP_ALPHA * raw + (1.0f - LP_ALPHA) * g_mag_filtered;
+
+    g_fall.accelMag    = g_mag_filtered;   // 滤波值 → FREE_FALL 判定
+    g_fall.accelMagRaw = raw;              // 原始值 → IMPACT 判定
 }
 
 /* 读取姿态角 */
@@ -95,11 +106,19 @@ static void process_idle(void)
 
 static void process_free_fall(void)
 {
-    if (g_fall.accelMag > IMPACT_G) {
-        /* 自由落体后检测到撞击 */
+    if (g_fall.accelMagRaw > IMPACT_G) {
+        /* 自由落体后检测到撞击（用原始值，快速响应） */
         g_fall.state = ST_IMPACT;
         g_fall.timer = 0;
-        CANE_LOGI("Fall", "IMPACT (mag=%.2fg)", g_fall.accelMag);
+        CANE_LOGI("Fall", "IMPACT (rawMag=%.2fg)", g_fall.accelMagRaw);
+        return;
+    }
+
+    /* 原始值回到正常范围 → 大概率是误触发，提前退出 */
+    if (g_fall.accelMagRaw > 0.5f) {
+        g_fall.state = ST_IDLE;
+        g_fall.timer = 0;
+        CANE_LOGI("Fall", "FREE_FALL false (rawMag=%.2fg), back to IDLE", g_fall.accelMagRaw);
         return;
     }
 
@@ -182,8 +201,8 @@ void fall_detect_init(void)
 
 void fall_detect_tick(void)
 {
-    /* 每个 tick 读取加速度模值 */
-    g_fall.accelMag = read_magnitude();
+    /* 每个 tick 读取加速度模值（同时更新 accelMag 滤波值 + accelMagRaw 原始值） */
+    read_magnitude();
 
     /* 状态机 */
     switch (g_fall.state) {
@@ -203,11 +222,14 @@ bool fall_detect_is_fallen(void)
 }
 
 /* 导出最新数据供显示和打印 */
-void fall_detect_get_data(short accel[3], float *mag, float *pitch, float *roll, int *state)
+/* 注意：mag 是滤波值，magRaw 是原始值（IMPACT 判定用） */
+void fall_detect_get_data(short accel[3], float *mag, float *magRaw,
+                          float *pitch, float *roll, int *state)
 {
     if (accel)  { accel[0] = g_fall.rawAccel[0]; accel[1] = g_fall.rawAccel[1]; accel[2] = g_fall.rawAccel[2]; }
-    if (mag)    *mag   = g_fall.accelMag;
-    if (pitch)  *pitch = g_fall.pitch;
-    if (roll)   *roll  = g_fall.roll;
-    if (state)  *state = g_fall.rawState;
+    if (mag)    *mag    = g_fall.accelMag;
+    if (magRaw) *magRaw = g_fall.accelMagRaw;
+    if (pitch)  *pitch  = g_fall.pitch;
+    if (roll)   *roll   = g_fall.roll;
+    if (state)  *state  = g_fall.rawState;
 }

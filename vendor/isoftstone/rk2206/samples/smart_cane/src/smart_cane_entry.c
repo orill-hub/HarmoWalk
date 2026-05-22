@@ -22,6 +22,7 @@
  *   - MPU6050 跌倒检测（加速度+姿态+防误报）
  *   - 人体感应传感器（有人检测 + 联动灯光）
  *   - 防跌倒预警（有人+倾斜→提前低级别报警）
+ *   - SOS 报警持续循环，松开不取消，新按键按下立即取消
  */
 
 #include "smart_cane.h"
@@ -42,6 +43,8 @@ static void cane_main_task(void *arg)
     double lux = 0.0;
     int error_count = 0;
     uint32_t tick = 0;
+    bool sos_wait_release = false;      // 等待 SOS 触发按键松开
+    uint32_t sos_release_timer = 0;     // 松开计时（连续 KEY_NONE 次数）
 
     CANE_LOGI("Cane", "=== Smart Cane v0.6 ===");
 
@@ -83,16 +86,43 @@ static void cane_main_task(void *arg)
             const char *key_name = key_id > 0 && key_id < 5 ? key_names[key_id] : "?";
 
             if (btn == BUTTON_EVENT_SHORT_CLICK) {
-                if (alarm_get_level() != ALARM_NONE) {
+                /* 短按：取消 LOW/MED/HIGH 报警 */
+                if (alarm_get_level() != ALARM_NONE && alarm_get_level() != ALARM_SOS) {
                     CANE_LOGI("Key", "%s cancel alarm", key_name);
                     alarm_set_level(ALARM_NONE);
-                } else {
+                } else if (alarm_get_level() == ALARM_NONE) {
                     CANE_LOGI("Key", "%s short press", key_name);
                 }
             } else {
                 CANE_LOGI("Key", "%s LONG PRESS - SOS!", key_name);
                 alarm_set_level(ALARM_SOS);
+                /* SOS 触发后进入等待松开状态，防止本次按压尚未结束就被 button_was_new_press() 误取消 */
+                sos_wait_release = true;
+                sos_release_timer = 0;
             }
+        }
+
+        /* SOS 触发后，先等当前按键完全松开（连续 30 次 KEY_NONE ≈ 600ms） */
+        if (sos_wait_release) {
+            if (key_id == KEY_NONE) {
+                sos_release_timer++;
+                if (sos_release_timer >= 30) {
+                    sos_wait_release = false;
+                }
+            } else {
+                sos_release_timer = 0;  // 还没松完，继续等
+            }
+        }
+
+        /* 新按键按下取消报警（仅当不在等待松开状态） */
+        if (alarm_get_level() != ALARM_NONE && !sos_wait_release && button_was_new_press()) {
+            alarm_set_level(ALARM_NONE);
+            CANE_LOGI("Key", "Alarm cancelled by new key press");
+        }
+
+        /* 报警已取消 → 复位等待标志 */
+        if (alarm_get_level() == ALARM_NONE) {
+            sos_wait_release = false;
         }
 
         /* --- 跌倒检测（每个 tick 执行） --- */
@@ -109,9 +139,9 @@ static void cane_main_task(void *arg)
         /* 防跌倒：检测到人且倾斜角度大 → 提前预警（MED） */
         if (alarm_get_level() == ALARM_NONE && body_sensor_get_count() > 0) {
             short accel[3];
-            float mag, pitch, roll;
+            float mag, magRaw, pitch, roll;
             int state;
-            fall_detect_get_data(accel, &mag, &pitch, &roll, &state);
+            fall_detect_get_data(accel, &mag, &magRaw, &pitch, &roll, &state);
 
             if (fabsf(pitch) > PREVENT_TILT_ANGLE || fabsf(roll) > PREVENT_TILT_ANGLE) {
                 /* 有人+倾斜大 → 轻度预警 */
@@ -123,15 +153,15 @@ static void cane_main_task(void *arg)
         /* --- 串口实时输出加速度（每 200ms = 每 10 tick） --- */
         if (tick % 10 == 0) {
             short accel[3];
-            float mag, pitch, roll;
+            float mag, magRaw, pitch, roll;
             int state;
-            fall_detect_get_data(accel, &mag, &pitch, &roll, &state);
+            fall_detect_get_data(accel, &mag, &magRaw, &pitch, &roll, &state);
 
             const char *st[] = {"IDLE","FALL","HIT","CHK","WAIT","ALARM"};
             const char *sn = state >= 0 && state <= 5 ? st[state] : "?";
 
-            printf("[ACC] ax=%4d ay=%4d az=%4d | mag=%.2fg | pitch=%.1f roll=%.1f | %s\n",
-                accel[0], accel[1], accel[2], mag, pitch, roll, sn);
+            printf("[ACC] ax=%4d ay=%4d az=%4d | mag=%.2fg(raw=%.2fg) | pitch=%.1f roll=%.1f | %s\n",
+                accel[0], accel[1], accel[2], mag, magRaw, pitch, roll, sn);
 
             /* 更新 LCD */
             display_show_accel(mag, pitch, roll, sn);

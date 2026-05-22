@@ -38,3 +38,38 @@
 
 ### 待办
 - 上机测试跌倒检测全流程（未验证）
+
+---
+
+## 2026-05-22 — ADC 按键抗噪声 + SOS 修复（进行中）
+
+### 变更内容
+
+**ADC 按键驱动重写（button.c）**
+- 增加 `button_is_pressed()` 查询当前按键是否按住
+- 增加 `button_was_new_press()` 边缘检测（每按一次只返回一次 true）
+- 松开消抖从 5 增至 50（1000ms），防止 ADC 噪声误判松开
+- 切换按键消抖：PRESS_CONFIRM=3 次确认后才切换
+- 按住期间锁定 g_press_count 计数，不受 KEY_NONE 噪声影响
+
+**跌倒检测过滤优化（fall_detect.c）**
+- 新增一阶低通滤波（α=0.3），解决 FREE_FALL 误触发
+- 拆分滤波值（accelMag → FREE_FALL 判定）和原始值（accelMagRaw → IMPACT 判定）
+- FREE_FALL 期间原始值 >0.5g 提前退出（防误触发）
+- `fall_detect_get_data()` 新增 magRaw 参数导出
+
+**SOS 取消逻辑（smart_cane_entry.c）**
+- SOS 触发后进入 `sos_wait_release` 状态，等待按键完全松开（30 次连续 KEY_NONE ≈ 600ms）
+- 松开后才允许 `button_was_new_press()` 取消 SOS
+- **问题：修复未生效**，ADC 噪声仍导致触发即取消，待重新设计
+
+**结构文件更新**
+- CLAUDE.md：新增开发工作流、烧录说明、缓存路径
+- TODO.md：重组为待解决/待测试/计划中
+
+### 编译
+- 861/861 全通过，9 秒
+- 产物：`Firmware.img`
+
+### 待解决
+- SOS 触发即取消：`button_was_new_press()` 在噪声下不可靠，需换方案

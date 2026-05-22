@@ -58,4 +58,16 @@ void button_init(void);
  */
 ButtonEvent button_scan(KeyID *key_id);
 
+/**
+ * 查询当前是否有按键被按住（由驱动内部状态机跟踪，不受 ADC 噪声影响）
+ * @return true=有键按住, false=空闲
+ */
+bool button_is_pressed(void);
+
+/**
+ * 检测新按键按下事件（从空闲到确认按下的边缘，每按一次只返回一次 true）
+ * 用于需要"新按键按下时立即响应"的场景，如 SOS 取消
+ */
+bool button_was_new_press(void);
+
 #endif /* __SMART_CANE_BUTTON_H__ */

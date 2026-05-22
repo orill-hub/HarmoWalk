@@ -22,16 +22,25 @@
 - [x] 夜间有人联动开灯
 - [x] 防跌倒预警：有人 + 倾斜 >35° → ALARM_LOW
 
-## 🔄 待测试（下次上机）
+## 🔄 待解决
 
-- [ ] **固件全功能测试** — 烧录 Firmware.img 验证：
-  - 跌倒是能否走完 FREE_FALL → IMPACT → TILT → PRE_ALARM → ALARMED
-  - 自由落体超时能回到 IDLE
-  - PRE_ALARM 期间站起能取消报警
-  - 人体感应 3 秒消抖正常
-  - LCD 加速度/姿态/状态实时更新
-  - 防跌倒预警（站人 + 倾斜）触发 ALARM_LOW
-  - 按键短按取消报警 / 长按 SOS
+### SOS 误取消（ADC 噪声）
+- [ ] SOS 长按触发后立即被 `button_was_new_press()` 误取消
+- [ ] 根因：ADC 噪声导致按键状态机在按住期间发生 IDLE→PRESSED 转换
+- [ ] 方向：重新设计取消机制，不依赖 `button_was_new_press()`
+
+## 📋 待测试（下次上机）
+
+### 跌倒检测
+- [ ] 跌倒是能否走完 FREE_FALL → IMPACT → TILT → PRE_ALARM → ALARMED
+- [ ] 自由落体超时能回到 IDLE
+- [ ] PRE_ALARM 期间站起能取消报警
+- [ ] 人体感应 3 秒消抖正常
+- [ ] 防跌倒预警（站人 + 倾斜）触发 ALARM_LOW
+
+### 按键
+- [ ] 短按取消 LOW/MED/HIGH 报警
+- [ ] 长按 SOS 稳定触发不误取消（修复中）
 
 ## 📅 计划中
 
