@@ -44,11 +44,6 @@
 
 ## 📅 计划中
 
-### Phase 2.3：GPS 定位
-- [ ] ATGM336H / NEO-6M UART 驱动
-- [ ] NMEA-0183 解析（$GPGGA/$GPRMC）
-- [ ] 坐标 LCD 显示
-
 ### Phase 3.1：WiFi + MQTT
 - [ ] WiFi 联网
 - [ ] MQTT 数据上报 + SOS 远程报警
@@ -70,3 +65,8 @@
 ### 2026-06-27 Test Notes
 - [x] ALARM_HIGH test version: one `acc < 0.35g` sample triggers `ALARM_HIGH`.
 - [ ] Later optimize ALARM_HIGH stable logic: restore confirmation window/state machine to reduce false triggers.
+
+### Final Hardware Test：GPS 定位
+- [ ] ATGM336H / NEO-6M UART 驱动（最后测试）
+- [ ] NMEA-0183 解析（$GPGGA/$GPRMC）（最后测试）
+- [ ] 坐标 LCD 显示（GPS 硬件确认后再做）
