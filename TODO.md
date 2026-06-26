@@ -45,8 +45,8 @@
 ## 📅 计划中
 
 ### Phase 3.1：WiFi + MQTT
-- [ ] WiFi 联网
-- [ ] MQTT 数据上报 + SOS 远程报警
+- [ ] WiFi 联网（模块已接入，待填写 SSID/密码后上机测试）
+- [ ] MQTT 数据上报 + SOS 远程报警（待 broker 参数）
 
 ### Phase 3.2：语音交互
 - [ ] ASR 语音识别

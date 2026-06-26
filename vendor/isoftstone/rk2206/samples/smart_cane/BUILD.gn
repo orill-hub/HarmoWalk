@@ -16,6 +16,7 @@ static_library("smart_cane") {
         "drivers/body_sensor/body_sensor.c",
         "drivers/gps/gps.c",
         "drivers/ultrasonic/ultrasonic.c",
+        "drivers/network/cane_network.c",
     ]
 
     include_dirs = [
@@ -25,6 +26,9 @@ static_library("smart_cane") {
         "//utils/native/lite/include",
         "//base/iot_hardware/peripheral/interfaces/kits",
         "//kernel/liteos_m/components/shell/include",
+        "//device/rockchip/rk2206/adapter/include",
+        "//device/rockchip/rk2206/sdk_liteos/board/include",
+        "//device/rockchip/hardware/lib/hal/inc",
     ]
 
     deps = [

@@ -9,6 +9,7 @@
 #include "iot_uart.h"
 #include "smart_cane.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #define GPS_UART_ID         EUART0_M0   /* B6=RX(GPIO0_PB6), B7=TX(GPIO0_PB7) */
@@ -21,6 +22,8 @@ static bool g_gps_ready = false;
 static char g_line[GPS_LINE_BUF_SIZE];
 static unsigned int g_line_len = 0;
 static unsigned int g_no_data_ticks = 0;
+static char g_gps_status = '?';
+static unsigned int g_gps_sats = 0;
 
 static bool gps_get_field(const char *line, unsigned int index, char *out, unsigned int out_size)
 {
@@ -77,11 +80,18 @@ static void gps_handle_line(const char *line)
         gps_get_field(line, 6, fix, sizeof(fix));
         gps_get_field(line, 7, sats, sizeof(sats));
         gps_get_field(line, 8, hdop, sizeof(hdop));
+        g_gps_sats = (unsigned int)atoi(sats);
+        if (fix[0] != '\0') {
+            g_gps_status = fix[0] == '0' ? 'V' : 'A';
+        }
         CANE_LOGI("GPS", "GGA time=%s fix=%s sats=%s hdop=%s", time, fix, sats, hdop);
     } else if (gps_is_type(line, "RMC")) {
         gps_get_field(line, 1, time, sizeof(time));
         gps_get_field(line, 2, status, sizeof(status));
         gps_get_field(line, 9, date, sizeof(date));
+        if (status[0] == 'A' || status[0] == 'V') {
+            g_gps_status = status[0];
+        }
         CANE_LOGI("GPS", "RMC time=%s status=%s date=%s", time, status, date);
     } else {
         /* 打印所有其他 NMEA 语句（TXT, GSA, GSV, VTG 等） */
@@ -114,6 +124,8 @@ bool gps_init(void)
     g_gps_ready = true;
     g_line_len = 0;
     g_no_data_ticks = 0;
+    g_gps_status = '?';
+    g_gps_sats = 0;
     CANE_LOGI("GPS", "UART ready: B6=RX B7=TX 9600 8N1");
     return true;
 }
@@ -173,4 +185,16 @@ void gps_tick(void)
     for (int i = 0; i < len; i++) {
         gps_push_char((char)buf[i]);
     }
+}
+
+void gps_get_status(GpsStatus *status)
+{
+    if (status == NULL) {
+        return;
+    }
+
+    status->ready = g_gps_ready;
+    status->status = g_gps_status;
+    status->sats = g_gps_sats;
+    status->no_data_ticks = g_no_data_ticks;
 }

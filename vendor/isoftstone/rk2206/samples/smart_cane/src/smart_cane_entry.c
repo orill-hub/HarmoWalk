@@ -36,6 +36,7 @@
 #include "body_sensor.h"
 #include "gps.h"
 #include "ultrasonic.h"
+#include "cane_network.h"
 #include "los_tick.h"
 
 /* Fall prevention and periodic task settings. */
@@ -133,6 +134,7 @@ static void cane_main_task(void *arg)
     body_sensor_init();
     gps_init();
     ultrasonic_start();
+    cane_network_start();
 
     run_startup_self_test();
     last_stat_tick = LOS_TickCountGet();
