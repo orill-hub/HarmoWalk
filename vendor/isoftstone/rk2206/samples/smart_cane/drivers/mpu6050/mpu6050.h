@@ -18,7 +18,7 @@
 /* 初始化 MPU6050（I2C 100KHz） */
 void mpu6050_init(void);
 
-/* 读取加速度原始值 data[0]=ax, data[1]=ay, data[2]=az (±2g → 16384 LSB/g) */
+/* 读取加速度原始值 data[0]=ax, data[1]=ay, data[2]=az (±4g → 8192 LSB/g) */
 void mpu6050_read_accel(short data[3]);
 
 /* 读取陀螺仪原始值 data[0]=gx, data[1]=gy, data[2]=gz (±250°/s → 131 LSB/°/s) */

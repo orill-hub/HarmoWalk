@@ -31,6 +31,7 @@
 #include "button.h"
 #include "iot_adc.h"
 #include "iot_errno.h"
+#include "los_tick.h"
 
 #define KEY_ADC_CHANNEL     7   // 按键 ADC 通道
 #define ADC_REF_VOLTAGE     3.3 // 参考电压
@@ -49,11 +50,10 @@
 
 /* 按键状态 */
 static KeyID g_current_key = KEY_NONE;
-static uint32_t g_press_count = 0;      // 按住累计 tick
+static UINT64 g_press_start_tick = 0;
 static int g_press_confirm = 0;         // 按下/切换消抖计数
 static bool g_long_triggered = false;
 static int g_release_count = 0;         // 松开消抖计数
-static bool g_new_press_flag = false;   // 新按键按下标记（每按一次只置位一次）
 
 /***************************************************************
  * adc_get_voltage
@@ -102,18 +102,6 @@ bool button_is_pressed(void)
 }
 
 /***************************************************************
- * button_was_new_press
- * 说明: 返回自上次调用以来是否有新按键被确认按下（单次有效）
- *       用于检测"用户新按了一个键"的边缘事件
- ***************************************************************/
-bool button_was_new_press(void)
-{
-    bool ret = g_new_press_flag;
-    g_new_press_flag = false;  // 读取后自动清除
-    return ret;
-}
-
-/***************************************************************
  * button_scan
  * 说明: 每 ~20ms 调用一次，驱动按键状态机
  ***************************************************************/
@@ -140,35 +128,25 @@ ButtonEvent button_scan(KeyID *key_id)
                     event = BUTTON_EVENT_SHORT_CLICK;
                 }
                 g_current_key = KEY_NONE;
-                g_press_count = 0;
+                g_press_start_tick = 0;
                 g_long_triggered = false;
                 g_release_count = 0;
                 g_press_confirm = 0;
                 return event;
             }
         } else if (key != g_current_key) {
-            /* 读到不同按键 → 用 PRESS_CONFIRM 消抖后立即切换 */
-            g_press_confirm++;
-            if (g_press_confirm >= PRESS_CONFIRM) {
-                /* 确认切到新按键 */
-                g_current_key = KEY_NONE;   // 先释放旧键
-                g_press_count = 0;
-                g_long_triggered = false;
-                g_release_count = 0;
-                g_press_confirm = 0;
-                /* 下一 tick 从空闲态重新进入，自动识别新键 */
-            }
-            /* 消抖中：不计数（不算按住），防止噪声打到错误按键导致计数器涨 */
-            return BUTTON_EVENT_NONE;
+            /* ADC 分压噪声可能把按住的键读成相邻键；仍按住时不重置长按计数。 */
+            g_release_count = 0;
+            g_press_confirm = 0;
         } else {
             /* 同一按键 → 清零松开和切换计数 */
             g_release_count = 0;
             g_press_confirm = 0;
         }
 
-        /* 按住期间每 tick 都计数（不受 KEY_NONE 噪声影响） */
-        g_press_count++;
-        if (!g_long_triggered && g_press_count >= LONG_PRESS_LOOP_COUNT) {
+        /* Long press uses elapsed system time; intermittent KEY_NONE noise is ignored. */
+        if (key != KEY_NONE && !g_long_triggered &&
+            LOS_Tick2MS((UINT32)(LOS_TickCountGet() - g_press_start_tick)) >= LONG_PRESS_MS) {
             g_long_triggered = true;
             event = BUTTON_EVENT_LONG_PRESS;
         }
@@ -180,11 +158,10 @@ ButtonEvent button_scan(KeyID *key_id)
         g_press_confirm++;
         if (g_press_confirm >= PRESS_CONFIRM) {
             g_current_key = key;        // 锁定当前按键
-            g_press_count = 0;
+            g_press_start_tick = LOS_TickCountGet();
             g_long_triggered = false;
             g_release_count = 0;
             g_press_confirm = 0;
-            g_new_press_flag = true;    // 标记新按键按下
         }
     } else {
         g_press_confirm = 0;

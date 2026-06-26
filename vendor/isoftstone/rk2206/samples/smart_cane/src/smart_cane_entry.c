@@ -22,7 +22,7 @@
  *   - MPU6050 跌倒检测（加速度+姿态+防误报）
  *   - 人体感应传感器（有人检测 + 联动灯光）
  *   - 防跌倒预警（有人+倾斜→提前低级别报警）
- *   - SOS 报警持续循环，松开不取消，新按键按下立即取消
+ *   - SOS 报警持续循环，松开不取消，再次短按取消
  */
 
 #include "smart_cane.h"
@@ -31,11 +31,85 @@
 #include "button.h"
 #include "alarm.h"
 #include "display.h"
+#include "lcd.h"
 #include "fall_detect.h"
 #include "body_sensor.h"
+#include "gps.h"
+#include "ultrasonic.h"
+#include "los_tick.h"
 
-/* 防跌倒：人体感应触发 + 倾斜角度过大 → 提前预警 */
-#define PREVENT_TILT_ANGLE  35.0f   // 倾斜超过此角度且有人 → 预警
+/* Fall prevention and periodic task settings. */
+#define PREVENT_TILT_ANGLE  35.0f
+#define BODY_ACTIVE_TICKS   150      // 150 * 20ms = 3s
+#define LOW_BLOCK_TICKS     150      // 短按取消 LOW 后，3s 内不再重触发 LOW
+#define SELF_TEST_TICKS     75       // 75 * 20ms = 1.5s
+#define LIGHT_SAMPLE_TICKS  5        // 5 * 20ms = 100ms
+#define STAT_INTERVAL_MS    1000U
+
+static const char *key_name(KeyID key)
+{
+    static const char *names[] = {"-", "K6", "K5", "K4", "K3"};
+    return key >= KEY_NONE && key <= KEY_LEFT ? names[key] : "?";
+}
+
+static const char *alarm_name(AlarmLevel level)
+{
+    static const char *names[] = {"OFF", "LOW", "MED", "HIGH", "SOS"};
+    return level >= ALARM_NONE && level <= ALARM_SOS ? names[level] : "?";
+}
+
+static float cane_absf(float value)
+{
+    return value < 0.0f ? -value : value;
+}
+
+static const char *fall_state_name(int state)
+{
+    static const char *names[] = {"IDLE", "FALL", "HIT", "CHK", "WAIT", "ALARM"};
+    return state >= 0 && state <= 5 ? names[state] : "?";
+}
+
+static void print_status_line(double lux, KeyID key)
+{
+    short accel[3];
+    float mag, magRaw, pitch, roll;
+    int state;
+    GpsStatus gps;
+    UltrasonicStatus us;
+
+    fall_detect_get_data(accel, &mag, &magRaw, &pitch, &roll, &state);
+    gps_get_status(&gps);
+    ultrasonic_get_status(&us);
+
+    if (us.valid) {
+        printf("[STAT] lux=%.1f light=%s acc=%.2fg pitch=%.1f roll=%.1f fall=%s us=%.0fcm obs=%s gps=%c/%02u alarm=%s key=%s\n",
+            lux, rgb_led_is_on() ? "ON" : "OFF", mag, pitch, roll,
+            fall_state_name(state), us.distance_cm, us.obstacle ? "YES" : "NO",
+            gps.status, gps.sats, alarm_name(alarm_get_level()), key_name(key));
+    } else {
+        printf("[STAT] lux=%.1f light=%s acc=%.2fg pitch=%.1f roll=%.1f fall=%s us=-- obs=? gps=%c/%02u alarm=%s key=%s\n",
+            lux, rgb_led_is_on() ? "ON" : "OFF", mag, pitch, roll,
+            fall_state_name(state), gps.status, gps.sats,
+            alarm_name(alarm_get_level()), key_name(key));
+    }
+}
+
+static void run_startup_self_test(void)
+{
+    display_show_text(80, "HW Test: LCD OK   ", LCD_GREEN);
+    display_show_text(100, "Buzzer+Vibrator  ", LCD_DARKBLUE);
+    display_show_alarm("SELF TEST");
+
+    CANE_LOGI("Cane", "Startup self-test: buzzer + vibrator + LCD");
+    alarm_set_level(ALARM_MED);
+    for (uint32_t i = 0; i < SELF_TEST_TICKS; i++) {
+        alarm_tick();
+        LOS_Msleep(20);
+    }
+    alarm_set_level(ALARM_NONE);
+
+    display_show_alarm("OFF");
+}
 
 static void cane_main_task(void *arg)
 {
@@ -43,8 +117,9 @@ static void cane_main_task(void *arg)
     double lux = 0.0;
     int error_count = 0;
     uint32_t tick = 0;
-    bool sos_wait_release = false;      // 等待 SOS 触发按键松开
-    uint32_t sos_release_timer = 0;     // 松开计时（连续 KEY_NONE 次数）
+    uint32_t body_active_ticks = 0;
+    uint32_t low_block_ticks = 0;
+    UINT64 last_stat_tick = 0;
 
     CANE_LOGI("Cane", "=== Smart Cane v0.6 ===");
 
@@ -56,17 +131,24 @@ static void cane_main_task(void *arg)
     display_init();
     fall_detect_init();
     body_sensor_init();
+    gps_init();
+    ultrasonic_start();
+
+    run_startup_self_test();
+    last_stat_tick = LOS_TickCountGet();
 
     while (1) {
-        /* --- 传感器（每秒） --- */
-        if (tick % 50 == 0) {
+        /* --- 传感器（100ms） --- */
+        if (tick % LIGHT_SAMPLE_TICKS == 0) {
             ret = bh1750_read_lux(&lux);
             if (ret == BH1750_OK) {
                 error_count = 0;
-                if (bh1750_is_night()) {
-                    if (!rgb_led_is_on()) rgb_led_night_on();
-                } else {
-                    if (rgb_led_is_on()) rgb_led_night_off();
+                if (alarm_get_level() == ALARM_NONE) {
+                    if (bh1750_is_night()) {
+                        if (!rgb_led_is_on()) rgb_led_night_on();
+                    } else {
+                        if (rgb_led_is_on()) rgb_led_night_off();
+                    }
                 }
             } else {
                 error_count++;
@@ -80,14 +162,19 @@ static void cane_main_task(void *arg)
         /* --- 按键扫描 --- */
         KeyID key_id = KEY_NONE;
         ButtonEvent btn = button_scan(&key_id);
+        gps_tick();
 
         if (btn != BUTTON_EVENT_NONE) {
             const char *key_names[] = {"", "K6(UP)", "K5(RIGHT)", "K4(DOWN)", "K3(LEFT)"};
             const char *key_name = key_id > 0 && key_id < 5 ? key_names[key_id] : "?";
 
             if (btn == BUTTON_EVENT_SHORT_CLICK) {
-                /* 短按：取消 LOW/MED/HIGH 报警 */
-                if (alarm_get_level() != ALARM_NONE && alarm_get_level() != ALARM_SOS) {
+                /* 短按：取消当前报警。长按触发 SOS 后不会产生短按事件，需松开后再次短按取消。 */
+                if (alarm_get_level() != ALARM_NONE) {
+                    if (alarm_get_level() == ALARM_LOW) {
+                        body_active_ticks = 0;
+                        low_block_ticks = LOW_BLOCK_TICKS;
+                    }
                     CANE_LOGI("Key", "%s cancel alarm", key_name);
                     alarm_set_level(ALARM_NONE);
                 } else if (alarm_get_level() == ALARM_NONE) {
@@ -96,33 +183,7 @@ static void cane_main_task(void *arg)
             } else {
                 CANE_LOGI("Key", "%s LONG PRESS - SOS!", key_name);
                 alarm_set_level(ALARM_SOS);
-                /* SOS 触发后进入等待松开状态，防止本次按压尚未结束就被 button_was_new_press() 误取消 */
-                sos_wait_release = true;
-                sos_release_timer = 0;
             }
-        }
-
-        /* SOS 触发后，先等当前按键完全松开（连续 30 次 KEY_NONE ≈ 600ms） */
-        if (sos_wait_release) {
-            if (key_id == KEY_NONE) {
-                sos_release_timer++;
-                if (sos_release_timer >= 30) {
-                    sos_wait_release = false;
-                }
-            } else {
-                sos_release_timer = 0;  // 还没松完，继续等
-            }
-        }
-
-        /* 新按键按下取消报警（仅当不在等待松开状态） */
-        if (alarm_get_level() != ALARM_NONE && !sos_wait_release && button_was_new_press()) {
-            alarm_set_level(ALARM_NONE);
-            CANE_LOGI("Key", "Alarm cancelled by new key press");
-        }
-
-        /* 报警已取消 → 复位等待标志 */
-        if (alarm_get_level() == ALARM_NONE) {
-            sos_wait_release = false;
         }
 
         /* --- 跌倒检测（每个 tick 执行） --- */
@@ -131,26 +192,33 @@ static void cane_main_task(void *arg)
         /* --- 人体感应 + 防跌倒预警 --- */
         if (body_sensor_check()) {
             CANE_LOGI("Cane", "Body detected! (total: %u)", body_sensor_get_count());
-            if (bh1750_is_night() && !rgb_led_is_on()) {
+            body_active_ticks = BODY_ACTIVE_TICKS;
+            if (alarm_get_level() == ALARM_NONE && bh1750_is_night() && !rgb_led_is_on()) {
                 rgb_led_night_on();
             }
         }
+        if (body_active_ticks > 0) {
+            body_active_ticks--;
+        }
+        if (low_block_ticks > 0) {
+            low_block_ticks--;
+        }
 
-        /* 防跌倒：检测到人且倾斜角度大 → 提前预警（MED） */
-        if (alarm_get_level() == ALARM_NONE && body_sensor_get_count() > 0) {
+        /* 防跌倒：人体感应触发后的短窗口内，倾斜角度大 → 提前预警 */
+        if (alarm_get_level() == ALARM_NONE && body_active_ticks > 0 && low_block_ticks == 0) {
             short accel[3];
             float mag, magRaw, pitch, roll;
             int state;
             fall_detect_get_data(accel, &mag, &magRaw, &pitch, &roll, &state);
 
-            if (fabsf(pitch) > PREVENT_TILT_ANGLE || fabsf(roll) > PREVENT_TILT_ANGLE) {
+            if (cane_absf(pitch) > PREVENT_TILT_ANGLE || cane_absf(roll) > PREVENT_TILT_ANGLE) {
                 /* 有人+倾斜大 → 轻度预警 */
                 alarm_set_level(ALARM_LOW);
                 CANE_LOGI("Cane", "Fall prevent: tilt %.1f/%.1f", pitch, roll);
             }
         }
 
-        /* --- 串口实时输出加速度（每 200ms = 每 10 tick） --- */
+        /* --- LCD 姿态显示（每 200ms = 每 10 tick） --- */
         if (tick % 10 == 0) {
             short accel[3];
             float mag, magRaw, pitch, roll;
@@ -160,16 +228,18 @@ static void cane_main_task(void *arg)
             const char *st[] = {"IDLE","FALL","HIT","CHK","WAIT","ALARM"};
             const char *sn = state >= 0 && state <= 5 ? st[state] : "?";
 
-            printf("[ACC] ax=%4d ay=%4d az=%4d | mag=%.2fg(raw=%.2fg) | pitch=%.1f roll=%.1f | %s\n",
-                accel[0], accel[1], accel[2], mag, magRaw, pitch, roll, sn);
-
             /* 更新 LCD */
             display_show_accel(mag, pitch, roll, sn);
         }
 
-        /* 更新 LCD 基础状态（每秒） */
-        if (tick % 50 == 0) {
+        /* 更新 LCD 基础状态（100ms） */
+        if (tick % LIGHT_SAMPLE_TICKS == 0) {
             display_show_status((float)lux, rgb_led_is_on());
+        }
+
+        if (LOS_Tick2MS((UINT32)(LOS_TickCountGet() - last_stat_tick)) >= STAT_INTERVAL_MS) {
+            print_status_line(lux, key_id);
+            last_stat_tick = LOS_TickCountGet();
         }
 
         /* --- 报警 tick --- */

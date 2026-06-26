@@ -43,8 +43,8 @@ typedef enum {
     BUTTON_EVENT_LONG_PRESS,     // 长按（>= 3s）
 } ButtonEvent;
 
-/* 长按判定时间（主循环次数，主循环 ~20ms/次） */
-#define LONG_PRESS_LOOP_COUNT   150     // 150 * 20ms = 3s
+/* Long press threshold in real elapsed time. */
+#define LONG_PRESS_MS           3000U
 
 /**
  * 初始化 ADC 按键
@@ -63,11 +63,5 @@ ButtonEvent button_scan(KeyID *key_id);
  * @return true=有键按住, false=空闲
  */
 bool button_is_pressed(void);
-
-/**
- * 检测新按键按下事件（从空闲到确认按下的边缘，每按一次只返回一次 true）
- * 用于需要"新按键按下时立即响应"的场景，如 SOS 取消
- */
-bool button_was_new_press(void);
 
 #endif /* __SMART_CANE_BUTTON_H__ */

@@ -25,22 +25,22 @@
 ## 🔄 待解决
 
 ### SOS 误取消（ADC 噪声）
-- [ ] SOS 长按触发后立即被 `button_was_new_press()` 误取消
+- [x] SOS 长按触发后立即被 `button_was_new_press()` 误取消
 - [ ] 根因：ADC 噪声导致按键状态机在按住期间发生 IDLE→PRESSED 转换
-- [ ] 方向：重新设计取消机制，不依赖 `button_was_new_press()`
+- [x] 方向：重新设计取消机制，不依赖 `button_was_new_press()`
 
 ## 📋 待测试（下次上机）
 
 ### 跌倒检测
-- [ ] 跌倒是能否走完 FREE_FALL → IMPACT → TILT → PRE_ALARM → ALARMED
+- [ ] 跌倒是能否走完 FREE_FALL/IMPACT → TILT → PRE_ALARM → ALARMED
 - [ ] 自由落体超时能回到 IDLE
 - [ ] PRE_ALARM 期间站起能取消报警
 - [ ] 人体感应 3 秒消抖正常
-- [ ] 防跌倒预警（站人 + 倾斜）触发 ALARM_LOW
+- [ ] 防跌倒预警（站人 + 倾斜）触发 ALARM_LOW（已修复姿态角实时更新，待复测）
 
 ### 按键
 - [ ] 短按取消 LOW/MED/HIGH 报警
-- [ ] 长按 SOS 稳定触发不误取消（修复中）
+- [ ] 长按 SOS 稳定触发不误取消（待上机验证）
 
 ## 📅 计划中
 
@@ -66,3 +66,7 @@
 
 ### Phase 5：自研 PCB
 - [ ] 原理图 + 布局 + 大赛标识
+
+### 2026-06-27 Test Notes
+- [x] ALARM_HIGH test version: one `acc < 0.35g` sample triggers `ALARM_HIGH`.
+- [ ] Later optimize ALARM_HIGH stable logic: restore confirmation window/state machine to reduce false triggers.

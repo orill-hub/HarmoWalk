@@ -99,8 +99,13 @@ static void process_idle(void)
     g_fall.timer = 0;
 
     if (g_fall.accelMag < FREE_FALL_G) {
-        g_fall.state = ST_FREE_FALL;
-        CANE_LOGI("Fall", "FREE_FALL (mag=%.2fg)", g_fall.accelMag);
+        g_fall.state = ST_ALARMED;
+        CANE_LOGI("Fall", "TEST HIGH: FREE_FALL (mag=%.2fg)", g_fall.accelMag);
+        alarm_set_level(ALARM_HIGH);
+    } else if (g_fall.accelMagRaw > IMPACT_G) {
+        g_fall.state = ST_IMPACT;
+        g_fall.timer = 0;
+        CANE_LOGI("Fall", "IMPACT direct (rawMag=%.2fg)", g_fall.accelMagRaw);
     }
 }
 
@@ -201,8 +206,9 @@ void fall_detect_init(void)
 
 void fall_detect_tick(void)
 {
-    /* 每个 tick 读取加速度模值（同时更新 accelMag 滤波值 + accelMagRaw 原始值） */
+    /* 每个 tick 更新加速度和姿态，供跌倒检测、LCD、防跌倒预警共用 */
     read_magnitude();
+    read_angles();
 
     /* 状态机 */
     switch (g_fall.state) {
