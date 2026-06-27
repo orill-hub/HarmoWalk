@@ -38,16 +38,26 @@ static const AlarmPattern PATTERN_LOW = {
 /* 中等 — 每秒短鸣两次 + 微震 */
 static const AlarmPattern PATTERN_MED = {
     .beepOnMs       = 100,
-    .beepOffMs      = 400,
+    .beepOffMs      = 900,
     .repeatCount    = 0,
     .buzzerFreq     = 2000,
     .buzzerDuty     = 60,
-    .vibratorDuty   = 30,
+    .vibratorDuty   = 0,
     .loopIntervalMs = 0,
 };
 
 /* 紧急 — 连续长鸣 + 强震 */
 static const AlarmPattern PATTERN_HIGH = {
+    .beepOnMs       = 200,
+    .beepOffMs      = 300,
+    .repeatCount    = 0,
+    .buzzerFreq     = 2400,
+    .buzzerDuty     = 60,
+    .vibratorDuty   = 0,
+    .loopIntervalMs = 0,
+};
+
+static const AlarmPattern PATTERN_IMPACT = {
     .beepOnMs       = 500,
     .beepOffMs      = 200,
     .repeatCount    = 0,
@@ -293,6 +303,7 @@ const AlarmPattern* alarm_get_pattern(AlarmLevel level)
         case ALARM_LOW:     return &PATTERN_LOW;
         case ALARM_MED:     return &PATTERN_MED;
         case ALARM_HIGH:    return &PATTERN_HIGH;
+        case ALARM_IMPACT:  return &PATTERN_IMPACT;
         case ALARM_SOS:     return &PATTERN_SOS;
         default:            return NULL;
     }

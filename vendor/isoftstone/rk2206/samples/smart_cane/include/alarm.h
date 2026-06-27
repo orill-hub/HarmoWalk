@@ -6,7 +6,8 @@
  * 报警级别：
  *   ALARM_LOW   — 轻微：慢速短鸣 + 无/微震动（提示/通知）
  *   ALARM_MED   — 中等：快速短鸣 + 中等震动（远距离障碍警告）
- *   ALARM_HIGH  — 紧急：连续长鸣 + 强震（近距离障碍/跌倒）
+ *   ALARM_HIGH  - ultrasonic near obstacle warning
+ *   ALARM_IMPACT - impact/fall event, uses the old HIGH pattern
  *   ALARM_SOS   — SOS：··· --- ··· 国际求救信号
  *
  * 用法：在主循环中每 20ms 调用 alarm_tick()
@@ -23,6 +24,7 @@ typedef enum {
     ALARM_LOW,
     ALARM_MED,
     ALARM_HIGH,
+    ALARM_IMPACT,
     ALARM_SOS,
 } AlarmLevel;
 

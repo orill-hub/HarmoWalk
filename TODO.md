@@ -20,7 +20,8 @@
 - [x] GPIO0_PA3 上升沿中断驱动
 - [x] 3 秒防抖（150 ticks）防连续误触发
 - [x] 夜间有人联动开灯
-- [x] 防跌倒预警：有人 + 倾斜 >35° → ALARM_LOW
+- [x] Night LED: body detected + low lux -> auto light, no buzzer, auto off
+- [x] Ultrasonic obstacle alarm: LOW 80-120cm, MED 40-80cm, HIGH <=40cm
 
 ## 🔄 待解决
 
@@ -36,7 +37,7 @@
 - [ ] 自由落体超时能回到 IDLE
 - [ ] PRE_ALARM 期间站起能取消报警
 - [ ] 人体感应 3 秒消抖正常
-- [ ] 防跌倒预警（站人 + 倾斜）触发 ALARM_LOW（已修复姿态角实时更新，待复测）
+- [ ] Ultrasonic passive alarm auto clear/downgrade after distance is safe for 1s
 
 ### 按键
 - [ ] 短按取消 LOW/MED/HIGH 报警
@@ -63,10 +64,11 @@
 - [ ] 原理图 + 布局 + 大赛标识
 
 ### 2026-06-27 Test Notes
-- [x] ALARM_HIGH test version: one `acc < 0.35g` sample triggers `ALARM_HIGH`.
-- [ ] Later optimize ALARM_HIGH stable logic: restore confirmation window/state machine to reduce false triggers.
+- [x] IMPACT test version: one `acc < 0.35g` sample triggers `IMPACT`.
+- [ ] Later optimize IMPACT stable logic: restore confirmation window/state machine to reduce false triggers.
 - [x] WiFi/MQTT test config: SSID `MQTT`, broker `10.199.232.249:1883`, topic `rk2206/alarm`, no MQTT username/password.
-- [x] MQTT alarm event mode: publish only `LOW`, `HIGH`, and `SOS`; no periodic `OFF` status.
+- [x] MQTT alarm event mode: no periodic `OFF` status.
+- [x] MQTT serious event mode: publish only `IMPACT` and `SOS`; local ultrasonic LOW/MED/HIGH is not uploaded.
 - [x] GPS serial log reduced: keep status parsing for `[STAT] gps=V/00`, suppress raw NMEA spam by default.
 
 ### Final Hardware Test：GPS 定位

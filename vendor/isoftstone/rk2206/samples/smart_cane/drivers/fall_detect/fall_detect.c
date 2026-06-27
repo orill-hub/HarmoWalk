@@ -100,8 +100,10 @@ static void process_idle(void)
 
     if (g_fall.accelMag < FREE_FALL_G) {
         g_fall.state = ST_ALARMED;
-        CANE_LOGI("Fall", "TEST HIGH: FREE_FALL (mag=%.2fg)", g_fall.accelMag);
-        alarm_set_level(ALARM_HIGH);
+        CANE_LOGI("Fall", "TEST IMPACT: FREE_FALL (mag=%.2fg)", g_fall.accelMag);
+        if (alarm_get_level() != ALARM_SOS) {
+            alarm_set_level(ALARM_IMPACT);
+        }
     } else if (g_fall.accelMagRaw > IMPACT_G) {
         g_fall.state = ST_IMPACT;
         g_fall.timer = 0;
@@ -180,7 +182,9 @@ static void process_pre_alarm(void)
     if (g_fall.timer >= CONFIRM_TICKS) {
         g_fall.state = ST_ALARMED;
         CANE_LOGI("Fall", "FALL CONFIRMED! Triggering alarm");
-        alarm_set_level(ALARM_HIGH);
+        if (alarm_get_level() != ALARM_SOS) {
+            alarm_set_level(ALARM_IMPACT);
+        }
     }
 }
 

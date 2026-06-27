@@ -40,7 +40,7 @@ static MQTTClient g_mqtt_client;
 
 static const char *network_alarm_name(AlarmLevel level)
 {
-    static const char *names[] = {"OFF", "LOW", "MED", "HIGH", "SOS"};
+    static const char *names[] = {"OFF", "LOW", "MED", "HIGH", "IMPACT", "SOS"};
     return level >= ALARM_NONE && level <= ALARM_SOS ? names[level] : "?";
 }
 
@@ -162,11 +162,11 @@ static void network_task(void *arg)
 
         AlarmLevel current_alarm = alarm_get_level();
         if (current_alarm != last_alarm &&
-            (current_alarm == ALARM_LOW || current_alarm == ALARM_HIGH || current_alarm == ALARM_SOS)) {
+            (current_alarm == ALARM_IMPACT || current_alarm == ALARM_SOS)) {
             if (mqtt_publish_alarm(current_alarm)) {
                 last_alarm = current_alarm;
             }
-        } else if (current_alarm == ALARM_NONE) {
+        } else if (current_alarm != ALARM_IMPACT && current_alarm != ALARM_SOS) {
             last_alarm = ALARM_NONE;
         }
 
