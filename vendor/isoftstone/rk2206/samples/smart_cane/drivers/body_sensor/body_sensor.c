@@ -79,6 +79,13 @@ bool body_sensor_check(void)
     return false;
 }
 
+bool body_sensor_is_active(void)
+{
+    IotGpioValue val = IOT_GPIO_VALUE0;
+    IoTGpioGetInputVal(BODY_SENSOR_GPIO, &val);
+    return val == IOT_GPIO_VALUE1;
+}
+
 uint32_t body_sensor_get_count(void)
 {
     return g_detect_count;

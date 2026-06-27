@@ -148,13 +148,21 @@ static void handle_button_event(ButtonEvent btn, KeyID key_id)
     }
 }
 
-static void handle_ultrasonic_alarm(uint32_t *clear_ticks)
+static void handle_ultrasonic_alarm(uint32_t *clear_ticks, bool body_active)
 {
     UltrasonicStatus us;
     ultrasonic_get_status(&us);
 
     AlarmLevel current = alarm_get_level();
     if (is_critical_alarm(current)) {
+        return;
+    }
+
+    if (!body_active) {
+        if (is_obstacle_alarm(current)) {
+            alarm_set_level(ALARM_NONE);
+        }
+        *clear_ticks = 0;
         return;
     }
 
@@ -254,7 +262,7 @@ static void cane_main_task(void *arg)
             night_light_ticks--;
         }
 
-        handle_ultrasonic_alarm(&us_clear_ticks);
+        handle_ultrasonic_alarm(&us_clear_ticks, body_sensor_is_active());
         handle_night_light(night_light_ticks);
 
         if (tick % 10 == 0) {
