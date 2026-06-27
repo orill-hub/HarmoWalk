@@ -22,7 +22,6 @@
 #define MQTT_BUFFER_SIZE       512
 #define MQTT_RETRY_MS          3000U
 #define ALARM_POLL_MS          500U
-#define MQTT_STATUS_REPEAT_MS  2000U
 
 #if SMART_CANE_WIFI_ENABLE
 #include "config_network.h"
@@ -108,7 +107,7 @@ static bool mqtt_publish_alarm(AlarmLevel level)
         network_alarm_name(level), (unsigned long)LOS_TickCountGet());
 
     message.qos = 0;
-    message.retained = 1;
+    message.retained = 0;
     message.payload = payload;
     message.payloadlen = strlen(payload);
 
@@ -136,8 +135,6 @@ static void network_task(void *arg)
     char ssid[32] = SMART_CANE_WIFI_SSID;
     char password[64] = SMART_CANE_WIFI_PASS;
     AlarmLevel last_alarm = ALARM_NONE;
-    bool alarm_sent = false;
-    UINT64 last_publish_tick = 0;
 
     FlashInit();
     VendorSet(VENDOR_ID_WIFI_MODE, (unsigned char *)"STA", 3);
@@ -160,18 +157,17 @@ static void network_task(void *arg)
                 LOS_Msleep(MQTT_RETRY_MS);
                 continue;
             }
-            alarm_sent = false;
+            last_alarm = ALARM_NONE;
         }
 
         AlarmLevel current_alarm = alarm_get_level();
-        UINT64 now_tick = LOS_TickCountGet();
-        bool repeat_due = LOS_Tick2MS((UINT32)(now_tick - last_publish_tick)) >= MQTT_STATUS_REPEAT_MS;
-        if (current_alarm != last_alarm || !alarm_sent || repeat_due) {
+        if (current_alarm != last_alarm &&
+            (current_alarm == ALARM_LOW || current_alarm == ALARM_HIGH || current_alarm == ALARM_SOS)) {
             if (mqtt_publish_alarm(current_alarm)) {
                 last_alarm = current_alarm;
-                alarm_sent = true;
-                last_publish_tick = now_tick;
             }
+        } else if (current_alarm == ALARM_NONE) {
+            last_alarm = ALARM_NONE;
         }
 
         LOS_Msleep(ALARM_POLL_MS);
