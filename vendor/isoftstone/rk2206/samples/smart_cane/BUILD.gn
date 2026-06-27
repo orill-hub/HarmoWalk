@@ -29,10 +29,14 @@ static_library("smart_cane") {
         "//device/rockchip/rk2206/adapter/include",
         "//device/rockchip/rk2206/sdk_liteos/board/include",
         "//device/rockchip/hardware/lib/hal/inc",
+        "//third_party/paho_mqtt/MQTTPacket/src",
+        "//third_party/paho_mqtt/MQTTClient-C/src",
+        "//third_party/paho_mqtt/MQTTClient-C/src/liteOS",
     ]
 
     deps = [
         "//device/rockchip/hardware:hardware",
+        "//third_party/paho_mqtt:pahomqtt_static",
     ]
 
     libs = [

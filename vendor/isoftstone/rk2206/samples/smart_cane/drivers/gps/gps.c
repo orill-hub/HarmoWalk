@@ -17,6 +17,7 @@
 #define GPS_READ_BUF_SIZE   64
 #define GPS_LINE_BUF_SIZE   128
 #define GPS_NO_DATA_TICKS   250        /* 250 * 20ms = 5s */
+#define GPS_VERBOSE_NMEA    0
 
 static bool g_gps_ready = false;
 static char g_line[GPS_LINE_BUF_SIZE];
@@ -84,7 +85,9 @@ static void gps_handle_line(const char *line)
         if (fix[0] != '\0') {
             g_gps_status = fix[0] == '0' ? 'V' : 'A';
         }
+#if GPS_VERBOSE_NMEA
         CANE_LOGI("GPS", "GGA time=%s fix=%s sats=%s hdop=%s", time, fix, sats, hdop);
+#endif
     } else if (gps_is_type(line, "RMC")) {
         gps_get_field(line, 1, time, sizeof(time));
         gps_get_field(line, 2, status, sizeof(status));
@@ -92,10 +95,14 @@ static void gps_handle_line(const char *line)
         if (status[0] == 'A' || status[0] == 'V') {
             g_gps_status = status[0];
         }
+#if GPS_VERBOSE_NMEA
         CANE_LOGI("GPS", "RMC time=%s status=%s date=%s", time, status, date);
+#endif
     } else {
         /* 打印所有其他 NMEA 语句（TXT, GSA, GSV, VTG 等） */
+#if GPS_VERBOSE_NMEA
         CANE_LOGI("GPS", "%s", line);
+#endif
     }
 }
 
