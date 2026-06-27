@@ -91,3 +91,9 @@ Example:
 
 - Replace the current IMPACT test trigger with a stable confirmation window/state machine to reduce false positives.
 - Decide whether App/backend needs periodic non-critical device status in a separate topic.
+
+## 2026-06-28 Push Checkpoint
+
+- Branch prepared for GitHub push: `codex/wifi-mqtt-next`.
+- Current MQTT upload policy remains event-only: upload `IMPACT` and `SOS`; do not upload periodic `OFF` status or local ultrasonic LOW/MED/HIGH.
+- Current Android/backend planning note: server APIs, device binding, alarm history, and real-time App delivery are not implemented yet in this repo.
