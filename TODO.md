@@ -66,6 +66,7 @@
 - [x] ALARM_HIGH test version: one `acc < 0.35g` sample triggers `ALARM_HIGH`.
 - [ ] Later optimize ALARM_HIGH stable logic: restore confirmation window/state machine to reduce false triggers.
 - [x] WiFi/MQTT test config: SSID `MQTT`, broker `10.199.232.249:1883`, topic `rk2206/alarm`, no MQTT username/password.
+- [x] MQTT test publish mode: retained current alarm status every 2s, publish immediately on alarm change.
 - [x] GPS serial log reduced: keep status parsing for `[STAT] gps=V/00`, suppress raw NMEA spam by default.
 
 ### Final Hardware Test：GPS 定位
