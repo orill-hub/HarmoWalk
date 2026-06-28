@@ -51,8 +51,9 @@
 ### 2026-06-28 当前固件
 - [x] 分支：`codex/wifi-mqtt-next`。
 - [x] 烧录文件已生成到 `C:\Users\xxxduck\Desktop\images\Firmware.img`。
-- [x] 当前最新提交：`9ecd04d Gate ultrasonic alarm by active body sensor`。
-- [ ] 当前分支领先远端 1 个提交，尚未推送。
+- [x] 当前已测试成功的固件代码提交：`9ecd04d Gate ultrasonic alarm by active body sensor`。
+- [x] 2026-06-28 上板确认：超声波本地报警已正确受人体传感器当前电平门控。
+- [ ] 当前分支存在未推送提交，尚未推送。
 
 ### 当前串口字段约定
 - `STATE=SAFE`：没有 IMPACT/SOS 严重事件。
@@ -62,8 +63,8 @@
 
 ## 待复测
 
-- [ ] 人体当前电平为无人体时，近距离超声波只显示 `obs=HIGH`，不蜂鸣、不震动、不红灯报警。
-- [ ] 人体当前电平为有人时，超声波 LOW/MED/HIGH 正常报警。
+- [x] 人体当前电平为无人体时，近距离超声波只显示 `obs=HIGH`，不蜂鸣、不震动、不红灯报警。
+- [x] 人体当前电平为有人时，超声波 LOW/MED/HIGH 正常报警。
 - [ ] 超声波距离恢复安全或数据无效后，本地报警 1 秒内清除。
 - [ ] IMPACT 长按取消。
 - [ ] SOS 长按触发和长按取消。
