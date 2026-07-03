@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.util.UUID
+import com.example.smartcane.data.model.EmergencyContact
 
 private val Context.dataStore by preferencesDataStore(name = "smart_cane_preferences")
 
@@ -17,6 +18,12 @@ class AppPreferences(private val context: Context) {
     private val clientNameKey = stringPreferencesKey("client_name")
     private val holderNameKey = stringPreferencesKey("holder_name")
     private val holderPhoneKey = stringPreferencesKey("holder_phone")
+    private val contact1NameKey = stringPreferencesKey("contact_1_name")
+    private val contact1PhoneKey = stringPreferencesKey("contact_1_phone")
+    private val contact2NameKey = stringPreferencesKey("contact_2_name")
+    private val contact2PhoneKey = stringPreferencesKey("contact_2_phone")
+    private val contact3NameKey = stringPreferencesKey("contact_3_name")
+    private val contact3PhoneKey = stringPreferencesKey("contact_3_phone")
 
     val clientIdFlow: Flow<String?> = context.dataStore.data.map { it[clientIdKey] }
 
@@ -52,4 +59,24 @@ class AppPreferences(private val context: Context) {
     suspend fun setHolderPhone(phone: String) {
         context.dataStore.edit { it[holderPhoneKey] = phone }
     }
+
+    suspend fun getEmergencyContacts(): List<EmergencyContact> {
+        val prefs = context.dataStore.data.first()
+        return listOf(
+            EmergencyContact(prefs[contact1NameKey] ?: "监护人 1", prefs[contact1PhoneKey] ?: "13800000000"),
+            EmergencyContact(prefs[contact2NameKey] ?: "监护人 2", prefs[contact2PhoneKey] ?: "13900000000"),
+            EmergencyContact(prefs[contact3NameKey] ?: "监护人 3", prefs[contact3PhoneKey] ?: "13700000000")
+        )
+    }
+
+    suspend fun setEmergencyContact(index: Int, name: String, phone: String) {
+        context.dataStore.edit { prefs ->
+            when (index) {
+                0 -> { prefs[contact1NameKey] = name; prefs[contact1PhoneKey] = phone }
+                1 -> { prefs[contact2NameKey] = name; prefs[contact2PhoneKey] = phone }
+                2 -> { prefs[contact3NameKey] = name; prefs[contact3PhoneKey] = phone }
+            }
+        }
+    }
 }
+

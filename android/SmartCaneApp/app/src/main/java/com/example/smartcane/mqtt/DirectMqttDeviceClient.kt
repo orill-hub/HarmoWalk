@@ -9,6 +9,7 @@ import org.eclipse.paho.client.mqttv3.MqttConnectOptions
 import org.eclipse.paho.client.mqttv3.MqttMessage
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence
 import org.json.JSONObject
+import com.example.smartcane.data.model.GpsInfo
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,7 +28,7 @@ class DirectMqttDeviceClient(
     private val deviceAlias: String,
     private val onStateChanged: (String) -> Unit,
     private val onPayloadReceived: (String) -> Unit,
-    private val onAlarmReceived: (alarmType: String, deviceName: String, tick: Long?) -> Unit
+    private val onAlarmReceived: (alarmType: String, deviceName: String, tick: Long?, gps: GpsInfo?) -> Unit
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -57,7 +58,7 @@ class DirectMqttDeviceClient(
                         val payload = message?.toString().orEmpty()
                         postPayload(payload)
                         parseAlarm(payload)?.let { alarm ->
-                            postAlarm(alarm.alarmType, alarm.deviceName, alarm.tick)
+                            postAlarm(alarm.alarmType, alarm.deviceName, alarm.tick, alarm.gps)
                         }
                     }
 
@@ -97,7 +98,18 @@ class DirectMqttDeviceClient(
             if (alarmType != "SOS" && alarmType != "IMPACT") return null
             val device = json.optString("device", deviceAlias).ifBlank { deviceAlias }
             val tick = if (json.has("tick")) json.optLong("tick") else null
-            ParsedAlarm(alarmType = alarmType, deviceName = device, tick = tick)
+            val gpsValid = if (json.has("gpsValid")) json.optBoolean("gpsValid") else false
+            val hasGps = gpsValid && json.has("lat") && json.has("lng")
+            val gps = if (hasGps) {
+                GpsInfo(
+                    available = true,
+                    lat = json.optDouble("lat"),
+                    lng = json.optDouble("lng"),
+                    time = json.optString("gpsTime", json.optString("locationUpdatedAt", "")),
+                    isMock = false
+                )
+            } else null
+            ParsedAlarm(alarmType = alarmType, deviceName = device, tick = tick, gps = gps)
         }.getOrNull()
     }
 
@@ -109,13 +121,14 @@ class DirectMqttDeviceClient(
         mainHandler.post { onPayloadReceived(payload) }
     }
 
-    private fun postAlarm(alarmType: String, deviceName: String, tick: Long?) {
-        mainHandler.post { onAlarmReceived(alarmType, deviceName, tick) }
+    private fun postAlarm(alarmType: String, deviceName: String, tick: Long?, gps: GpsInfo?) {
+        mainHandler.post { onAlarmReceived(alarmType, deviceName, tick, gps) }
     }
 
     private data class ParsedAlarm(
         val alarmType: String,
         val deviceName: String,
-        val tick: Long?
+        val tick: Long?,
+        val gps: GpsInfo?
     )
 }

@@ -8,7 +8,8 @@ import com.example.smartcane.data.model.alarmLevelOf
 import com.example.smartcane.data.model.alarmNameOf
 import com.example.smartcane.data.model.isOfficialAlarmType
 import com.example.smartcane.data.model.normalizeAlarmType
-import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import kotlin.random.Random
@@ -27,7 +28,7 @@ class MockSmartCaneRepository : SmartCaneRepository {
             lastAlarmType = null,
             lastSeenAt = now(),
             gps = currentGps(isMock = true),
-            familyCount = 1,
+            familyCount = 3,
             maxFamilyCount = 3,
             holderName = "爷爷",
             holderPhone = "13600000000"
@@ -86,7 +87,7 @@ class MockSmartCaneRepository : SmartCaneRepository {
         val current = devices.first { it.deviceId == demoDeviceId }
         val updated = current.copy(
             deviceName = nickname?.takeIf { it.isNotBlank() } ?: current.deviceName,
-            familyCount = current.familyCount.coerceAtMost(current.maxFamilyCount),
+            familyCount = current.familyCount.coerceAtMost(current.maxFamilyCount), // UI 会根据本地监护人配置即时覆盖显示数量
             lastSeenAt = now(),
             gps = currentGps(isMock = true),
             holderName = holderName?.takeIf { it.isNotBlank() } ?: current.holderName,
@@ -171,5 +172,5 @@ class MockSmartCaneRepository : SmartCaneRepository {
         isMock = isMock
     )
 
-    private fun now(): String = OffsetDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+    private fun now(): String = ZonedDateTime.now(ZoneId.of("Asia/Shanghai")).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
 }

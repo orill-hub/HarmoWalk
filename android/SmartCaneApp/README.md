@@ -1,78 +1,77 @@
-# 智能盲杖 Android App 演示版 v0.5-device-test
+# SmartCaneApp v0.9 准正式优化版
 
-这是智能盲杖项目的 Android 监护端演示工程，使用 Kotlin + Jetpack Compose 开发。
+这是智能盲杖 Android App 的 v0.9 源码，基于 v0.8 后端联调准备版继续优化。
 
-## v0.5 本版重点
+## 本版主要变化
 
-本版在 v0.4 的基础上新增“设备同步测试”能力，用于后端未完成前的初步硬件联调：
+- 设备状态页“绑定监护人”不再固定显示演示数量。
+- 在演示 / 直连 MQTT 模式下，绑定监护人数量会根据本机“三位监护人”页面中已填写手机号的数量即时更新。
+- 在正式后端模式下，绑定监护人数量应显示后端返回的 `familyCount / maxFamilyCount`。
+- 设备状态页新增“绑定数量说明”，避免把本地演示数据误认为真实后端绑定数据。
+- 首页设备卡片和设备详情页同步显示更严谨的绑定数量说明。
+- 监护人信息修改后，返回设备状态页会立即刷新绑定数量。
+- 继续保留 ForegroundService 直连 MQTT 联调能力。
+- 继续支持 SOS / IMPACT 报警、GPS 扩展字段解析、北京时间显示、日志导出。
 
-- App 可直接连接 MQTT Broker：`10.199.232.249:1883`
-- 订阅 Topic：`rk2206/alarm`
-- 识别设备当前正式报警：`SOS`、`IMPACT`
-- 忽略 `LOW`，LOW 只作为盲杖本地低级障碍提醒，不进入 App
-- 收到真实 MQTT 报警后，App 会弹出全屏报警、显示本地通知、写入演示报警历史
+## 绑定监护人数量规则
 
-当前设备端正式消息示例：
+### 演示 / 直连联调模式
 
-```json
-{"device":"rk2206","alarm":"SOS","tick":123456}
-```
-
-```json
-{"device":"rk2206","alarm":"IMPACT","tick":123456}
-```
-
-> 注意：本版“直连 MQTT”仅用于联调测试。正式产品仍建议使用：RK2206 → MQTT → 后端 → WebSocket/系统推送 → App。
-
-## 默认演示设备
+App 暂时没有真实后端绑定关系，所以显示：
 
 ```text
-deviceId: CANE-DEMO-000001
-bindSecret: 8F3K-29QP
-设备名称：智能盲杖演示机
+本地配置 0~3 / 3（待后端同步）
 ```
 
-## 如何打开项目
+数量来自“三位监护人”页面中已经填写手机号的监护人数量。
 
-1. 安装 Android Studio。
-2. 解压本项目压缩包。
-3. 用 Android Studio 打开包含 `settings.gradle.kts` 的 `SmartCaneApp` 文件夹。
-4. 等待 Gradle Sync 完成。
-5. 连接 Android 手机或启动模拟器。
-6. 点击顶部绿色 Run 按钮运行。
+### 正式后端模式
 
-## 如何测试真实设备 MQTT 报警
+后端应返回：
 
-1. 确认 RK2206 设备可以连接 Wi-Fi 并发布 MQTT。
-2. 确认测试手机/模拟器所在电脑可以访问 `10.199.232.249:1883`。
-3. 打开 App。
-4. 进入“设备同步测试”。
-5. 点击“连接并监听”。
-6. 触发 RK2206 的 SOS 或 IMPACT。
-7. App 收到 MQTT 消息后会弹出报警。
+```json
+{
+  "familyCount": 2,
+  "maxFamilyCount": 3
+}
+```
 
-## 换另一台电脑测试
+App 显示：
 
-1. 把 `SmartCaneApp_v0.5_device_test.zip` 拷贝到另一台电脑。
-2. 在另一台电脑安装 Android Studio。
-3. 解压 zip。
-4. Android Studio 选择 `File > Open`，打开解压后的 `SmartCaneApp` 文件夹。
-5. 等待 Gradle Sync。
-6. 启动模拟器或连接 Android 手机。
-7. 点击 Run。
-8. 进入 App 的“设备同步测试”页面连接 MQTT。
+```text
+2 / 3（后端同步）
+```
 
-如果另一台电脑无法连接 MQTT，请检查：
+后端必须强制限制最多 3 位监护人，App 只负责展示和前端提示。
 
-- 另一台电脑是否和 MQTT Broker 在同一网络。
-- `10.199.232.249` 是否能 ping 通。
-- Broker 的 1883 端口是否允许访问。
-- Windows 防火墙是否拦截。
-- 如果使用真机，手机必须连接同一 Wi-Fi，不要使用 4G/5G。
+## 当前 MQTT 测试配置
 
-## 当前仍是演示/测试阶段
+- Broker: 10.199.232.249
+- Port: 1883
+- Topic: rk2206/alarm
+- Username/Password: 空
 
-- GPS 经纬度尚未由设备 MQTT 上报。
-- `tick` 是设备运行计数，不是标准时间。
-- 三位监护人同步通知正式版应由后端控制。
-- 持有者手机号正式版应由后端保存，App 只缓存展示。
+## 正式报警类型
+
+只处理：
+
+- SOS
+- IMPACT
+
+LOW / MED 不进入 App 报警历史，不弹窗，不通知。
+
+## 使用方式
+
+1. 解压源码包到纯英文路径，例如 `C:\AndroidProjects\SmartCaneApp_v09\SmartCaneApp`。
+2. 使用 Android Studio 打开包含 `settings.gradle.kts` 的 `SmartCaneApp` 文件夹。
+3. 等待 Gradle Sync。
+4. 连接真机或模拟器运行。
+5. 进入“设备同步测试”，启动前台监听服务。
+
+## 注意
+
+此版本仍是联调测试版。正式产品仍建议使用：
+
+```text
+RK2206 -> MQTT -> 后端 -> WebSocket / 系统推送 -> App
+```

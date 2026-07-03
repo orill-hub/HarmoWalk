@@ -1,5 +1,9 @@
 package com.example.smartcane.ui
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -10,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -20,6 +25,8 @@ import com.example.smartcane.data.api.ApiFactory
 import com.example.smartcane.data.local.AppPreferences
 import com.example.smartcane.data.model.AlarmEvent
 import com.example.smartcane.data.model.Device
+import com.example.smartcane.data.model.EmergencyContact
+import com.example.smartcane.data.model.GpsInfo
 import com.example.smartcane.data.model.alarmLevelOf
 import com.example.smartcane.data.model.alarmNameOf
 import com.example.smartcane.data.model.isOfficialAlarmType
@@ -28,7 +35,7 @@ import com.example.smartcane.data.repository.MockSmartCaneRepository
 import com.example.smartcane.data.repository.RemoteSmartCaneRepository
 import com.example.smartcane.data.repository.SmartCaneRepository
 import com.example.smartcane.notification.NotificationHelper
-import com.example.smartcane.mqtt.DirectMqttDeviceClient
+import com.example.smartcane.service.MqttForegroundService
 import com.example.smartcane.websocket.AlarmWebSocketClient
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -48,17 +55,33 @@ fun SmartCaneApp(
     var clientId by remember { mutableStateOf("android-demo") }
     var holderName by remember { mutableStateOf("") }
     var holderPhone by remember { mutableStateOf("") }
+    var contacts by remember { mutableStateOf<List<EmergencyContact>>(emptyList()) }
     var devices by remember { mutableStateOf<List<Device>>(emptyList()) }
     var currentAlarms by remember { mutableStateOf<List<AlarmEvent>>(emptyList()) }
     var activeAlarm by remember { mutableStateOf<AlarmEvent?>(null) }
     var mqttState by remember { mutableStateOf("未连接") }
     var lastMqttPayload by remember { mutableStateOf("暂无") }
+    var mqttPayloads by remember { mutableStateOf<List<String>>(emptyList()) }
+    var mqttMessageCount by remember { mutableStateOf(0) }
     var lastMqttTick by remember { mutableStateOf<Long?>(null) }
-    var directMqttClient by remember { mutableStateOf<DirectMqttDeviceClient?>(null) }
+    var mqttServiceEnabled by remember { mutableStateOf(false) }
+    val lastAlarmTimes = remember { mutableMapOf<String, Long>() }
+
+    fun configuredGuardianCount(): Int = contacts.count { it.phone.isNotBlank() }.coerceIn(0, 3)
+
+    fun applyGuardianCountForCurrentMode(rawDevices: List<Device>): List<Device> {
+        return if (BuildConfig.USE_MOCK_DATA) {
+            val count = configuredGuardianCount()
+            rawDevices.map { it.copy(familyCount = count, maxFamilyCount = 3) }
+        } else {
+            rawDevices
+        }
+    }
 
     fun refreshDevices() {
         scope.launch {
-            devices = repository.getDevices(clientId).getOrDefault(emptyList())
+            contacts = preferences.getEmergencyContacts()
+            devices = applyGuardianCountForCurrentMode(repository.getDevices(clientId).getOrDefault(emptyList()))
         }
     }
 
@@ -68,35 +91,49 @@ fun SmartCaneApp(
         }
     }
 
-    fun startDirectMqttTest() {
-        if (directMqttClient != null) return
-        val client = DirectMqttDeviceClient(
-            host = BuildConfig.MQTT_HOST,
-            port = BuildConfig.MQTT_PORT,
-            topic = BuildConfig.MQTT_TOPIC,
-            deviceAlias = BuildConfig.MQTT_DEVICE_ALIAS,
-            onStateChanged = { mqttState = it },
-            onPayloadReceived = { payload -> lastMqttPayload = payload },
-            onAlarmReceived = { alarmType, _, tick ->
-                lastMqttTick = tick
-                scope.launch {
-                    val targetDeviceId = devices.firstOrNull()?.deviceId ?: "CANE-DEMO-000001"
-                    val alarm = repository.createMockAlarm(targetDeviceId, alarmType)
-                    activeAlarm = alarm
-                    NotificationHelper.showAlarmNotification(context, alarm)
-                    devices = repository.getDevices(clientId).getOrDefault(emptyList())
-                    currentAlarms = repository.getAlarms(clientId, targetDeviceId).getOrDefault(emptyList())
-                }
+    fun handleMqttAlarm(alarmType: String, tick: Long?, gps: GpsInfo?) {
+        lastMqttTick = tick
+        scope.launch {
+            val targetDeviceId = devices.firstOrNull()?.deviceId ?: "CANE-DEMO-000001"
+            val normalized = normalizeAlarmType(alarmType)
+            val key = "$targetDeviceId:$normalized"
+            val now = System.currentTimeMillis()
+            val last = lastAlarmTimes[key] ?: 0L
+            if (now - last < 10_000L) {
+                mqttState = "已收到重复 $normalized，10 秒内已去重"
+                return@launch
             }
-        )
-        directMqttClient = client
-        client.connect()
+            lastAlarmTimes[key] = now
+            val created = repository.createMockAlarm(targetDeviceId, normalized)
+            val alarm = if (gps?.available == true) created.copy(location = gps) else created
+            activeAlarm = alarm
+            val refreshedDevices = repository.getDevices(clientId).getOrDefault(emptyList())
+            devices = if (gps?.available == true) {
+                applyGuardianCountForCurrentMode(refreshedDevices).map { device ->
+                    if (device.deviceId == targetDeviceId) device.copy(gps = gps, lastSeenAt = alarm.createdAt) else device
+                }
+            } else applyGuardianCountForCurrentMode(refreshedDevices)
+            val latest = repository.getAlarms(clientId, targetDeviceId).getOrDefault(emptyList())
+            currentAlarms = (listOf(alarm) + latest).distinctBy { it.alarmId }
+        }
+    }
+
+    fun startDirectMqttTest() {
+        mqttState = "正在启动前台服务监听 MQTT"
+        mqttServiceEnabled = true
+        val intent = Intent(context, MqttForegroundService::class.java).setAction(MqttForegroundService.ACTION_START)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.startForegroundService(intent)
+        } else {
+            context.startService(intent)
+        }
     }
 
     fun stopDirectMqttTest() {
-        directMqttClient?.disconnect()
-        directMqttClient = null
-        mqttState = "已断开"
+        mqttServiceEnabled = false
+        val intent = Intent(context, MqttForegroundService::class.java).setAction(MqttForegroundService.ACTION_STOP)
+        context.startService(intent)
+        mqttState = "已请求停止前台服务"
     }
 
     LaunchedEffect(Unit) {
@@ -105,12 +142,13 @@ fun SmartCaneApp(
         holderPhone = preferences.getHolderPhone().ifBlank { "13600000000" }
         if (preferences.getHolderName().isBlank()) preferences.setHolderName(holderName)
         if (preferences.getHolderPhone().isBlank()) preferences.setHolderPhone(holderPhone)
+        contacts = preferences.getEmergencyContacts()
         repository.registerApp(
             clientId = clientId,
             clientName = preferences.getClientName(),
             phoneModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
         )
-        devices = repository.getDevices(clientId).getOrDefault(emptyList())
+        devices = applyGuardianCountForCurrentMode(repository.getDevices(clientId).getOrDefault(emptyList()))
         if (!BuildConfig.USE_MOCK_DATA) {
             AlarmWebSocketClient(
                 clientId = clientId,
@@ -125,7 +163,7 @@ fun SmartCaneApp(
                         )
                         activeAlarm = normalizedAlarm
                         NotificationHelper.showAlarmNotification(context, normalizedAlarm)
-                        devices = repository.getDevices(clientId).getOrDefault(emptyList())
+                        devices = applyGuardianCountForCurrentMode(repository.getDevices(clientId).getOrDefault(emptyList()))
                         currentAlarms = repository.getAlarms(clientId, normalizedAlarm.deviceId).getOrDefault(emptyList())
                     }
                 }
@@ -135,13 +173,50 @@ fun SmartCaneApp(
 
     LaunchedEffect(clientId) {
         while (true) {
-            devices = repository.getDevices(clientId).getOrDefault(emptyList())
-            delay(1_000)
+            devices = applyGuardianCountForCurrentMode(repository.getDevices(clientId).getOrDefault(emptyList()))
+            delay(3_000)
         }
     }
 
     DisposableEffect(Unit) {
-        onDispose { directMqttClient?.release() }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    MqttForegroundService.ACTION_STATE -> {
+                        mqttState = intent.getStringExtra(MqttForegroundService.EXTRA_STATE) ?: mqttState
+                    }
+                    MqttForegroundService.ACTION_PAYLOAD -> {
+                        val payload = intent.getStringExtra(MqttForegroundService.EXTRA_PAYLOAD).orEmpty()
+                        if (payload.isNotBlank()) {
+                            lastMqttPayload = payload
+                            mqttMessageCount += 1
+                            mqttPayloads = (listOf(payload) + mqttPayloads).take(20)
+                        }
+                    }
+                    MqttForegroundService.ACTION_ALARM -> {
+                        val alarmType = intent.getStringExtra(MqttForegroundService.EXTRA_ALARM_TYPE).orEmpty()
+                        val tick = intent.getLongExtra(MqttForegroundService.EXTRA_TICK, -1L).takeIf { it >= 0 }
+                        val gps = if (intent.getBooleanExtra(MqttForegroundService.EXTRA_GPS_VALID, false)) {
+                            GpsInfo(
+                                available = true,
+                                lat = intent.getDoubleExtra(MqttForegroundService.EXTRA_LAT, 0.0),
+                                lng = intent.getDoubleExtra(MqttForegroundService.EXTRA_LNG, 0.0),
+                                time = intent.getStringExtra(MqttForegroundService.EXTRA_GPS_TIME).orEmpty(),
+                                isMock = false
+                            )
+                        } else null
+                        if (alarmType.isNotBlank()) handleMqttAlarm(alarmType, tick, gps)
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(MqttForegroundService.ACTION_STATE)
+            addAction(MqttForegroundService.ACTION_PAYLOAD)
+            addAction(MqttForegroundService.ACTION_ALARM)
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { context.unregisterReceiver(receiver) }
     }
 
     NavHost(navController = navController, startDestination = "devices") {
@@ -150,6 +225,7 @@ fun SmartCaneApp(
                 devices = devices,
                 holderName = holderName,
                 holderPhone = holderPhone,
+                isMockMode = BuildConfig.USE_MOCK_DATA,
                 onAddDevice = { navController.navigate("bind") },
                 onOpenDevice = { navController.navigate("device/$it") },
                 onOpenContacts = { navController.navigate("contacts") },
@@ -184,6 +260,7 @@ fun SmartCaneApp(
                 device = device,
                 holderName = holderName,
                 holderPhone = holderPhone,
+                isMockMode = BuildConfig.USE_MOCK_DATA,
                 onBack = { navController.popBackStack() },
                 onOpenAlarms = {
                     refreshAlarms(it)
@@ -199,7 +276,7 @@ fun SmartCaneApp(
                         val alarm = repository.createMockAlarm(id, type)
                         activeAlarm = alarm
                         NotificationHelper.showAlarmNotification(context, alarm)
-                        devices = repository.getDevices(clientId).getOrDefault(emptyList())
+                        devices = applyGuardianCountForCurrentMode(repository.getDevices(clientId).getOrDefault(emptyList()))
                         currentAlarms = repository.getAlarms(clientId, id).getOrDefault(emptyList())
                     }
                 }
@@ -225,7 +302,7 @@ fun SmartCaneApp(
             val alarm = currentAlarms.firstOrNull { it.alarmId == alarmId } ?: activeAlarm?.takeIf { it.alarmId == alarmId }
             AlarmDetailScreen(
                 alarm = alarm,
-                contacts = repository.getEmergencyContacts(),
+                contacts = contacts,
                 holderName = holderName,
                 holderPhone = holderPhone,
                 onBack = { navController.popBackStack() },
@@ -244,6 +321,7 @@ fun SmartCaneApp(
             val deviceId = entry.arguments?.getString("deviceId").orEmpty()
             StatusScreen(
                 device = devices.firstOrNull { it.deviceId == deviceId },
+                isMockMode = BuildConfig.USE_MOCK_DATA,
                 onBack = { navController.popBackStack() },
                 onOpenLocation = { navController.navigate("location/$it") },
                 onOpenAlarms = {
@@ -271,7 +349,10 @@ fun SmartCaneApp(
                 mqttTopic = BuildConfig.MQTT_TOPIC,
                 mqttState = mqttState,
                 lastPayload = lastMqttPayload,
+                recentPayloads = mqttPayloads,
+                messageCount = mqttMessageCount,
                 lastTick = lastMqttTick,
+                foregroundServiceEnabled = mqttServiceEnabled,
                 onConnect = { startDirectMqttTest() },
                 onDisconnect = { stopDirectMqttTest() },
                 onBack = { navController.popBackStack() }
@@ -292,7 +373,12 @@ fun SmartCaneApp(
         }
         composable("contacts") {
             ContactsScreen(
-                contacts = repository.getEmergencyContacts(),
+                contacts = contacts,
+                onSaveContact = { index, name, phone ->
+                    preferences.setEmergencyContact(index, name, phone)
+                    contacts = preferences.getEmergencyContacts()
+                    devices = applyGuardianCountForCurrentMode(devices)
+                },
                 onBack = { navController.popBackStack() }
             )
         }
@@ -301,7 +387,7 @@ fun SmartCaneApp(
     activeAlarm?.let { alarm ->
         AlarmPopup(
             alarm = alarm,
-            contacts = repository.getEmergencyContacts(),
+            contacts = contacts,
             holderName = holderName,
             holderPhone = holderPhone,
             onDismiss = { activeAlarm = null },

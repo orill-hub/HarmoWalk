@@ -1,10 +1,15 @@
 package com.example.smartcane.ui
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -70,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import com.example.smartcane.data.model.AlarmEvent
 import com.example.smartcane.data.model.Device
 import com.example.smartcane.data.model.EmergencyContact
@@ -83,6 +89,11 @@ import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 
 private val DeepNavy = Color(0xFF0B1220)
 private val Navy2 = Color(0xFF111827)
@@ -103,6 +114,7 @@ fun DeviceListScreen(
     devices: List<Device>,
     holderName: String,
     holderPhone: String,
+    isMockMode: Boolean,
     onAddDevice: () -> Unit,
     onOpenDevice: (String) -> Unit,
     onOpenContacts: () -> Unit,
@@ -123,7 +135,8 @@ fun DeviceListScreen(
                 GuardianDashboardCard(
                     devices = devices,
                     holderName = holderName,
-                    holderPhone = holderPhone
+                    holderPhone = holderPhone,
+                    isMockMode = isMockMode
                 )
             }
             item {
@@ -131,22 +144,22 @@ fun DeviceListScreen(
                     Button(onClick = onAddDevice) { Text("添加设备") }
                     OutlinedButton(onClick = onOpenHolderInfo) { Text("持有者信息") }
                     OutlinedButton(onClick = onOpenContacts) { Text("监护人") }
-                    OutlinedButton(onClick = onOpenMqttTest) { Text("设备同步测试") }
                 }
             }
             if (devices.isEmpty()) {
                 item { EmptyState("暂无绑定设备", "请添加智能盲杖设备。") }
             } else {
                 items(devices) { device ->
-                    DeviceCard(device = device, onClick = { onOpenDevice(device.deviceId) })
+                    DeviceCard(device = device, isMockMode = isMockMode, onClick = { onOpenDevice(device.deviceId) })
                 }
+                item { DeviceSyncEntryCard(onOpenMqttTest) }
             }
         }
     }
 }
 
 @Composable
-fun GuardianDashboardCard(devices: List<Device>, holderName: String, holderPhone: String) {
+fun GuardianDashboardCard(devices: List<Device>, holderName: String, holderPhone: String, isMockMode: Boolean) {
     val primaryDevice = devices.firstOrNull()
     val alarm = primaryDevice?.lastAlarmType?.let { normalizeAlarmType(it) }
     val isEmergency = alarm in setOf("SOS", "IMPACT")
@@ -185,14 +198,15 @@ fun GuardianDashboardCard(devices: List<Device>, holderName: String, holderPhone
             Divider(color = Color.White.copy(alpha = 0.25f))
             Text("监护对象：${holderName.ifBlank { primaryDevice?.holderName ?: "未设置" }}", color = Color.White)
             Text("持有者电话：${holderPhone.ifBlank { primaryDevice?.holderPhone ?: "未设置" }}", color = Color.White)
+            primaryDevice?.let { Text("监护人绑定：${guardianBindingText(it, isMockMode)}", color = Color.White) }
             Text("当前位置：${formatCoordinates(primaryDevice?.gps)}", color = Color.White)
-            Text("最后上报：${primaryDevice?.lastSeenAt ?: "暂无"}", color = Color.White)
+            Text("最后上报：${formatDateTime(primaryDevice?.lastSeenAt)}", color = Color.White)
         }
     }
 }
 
 @Composable
-fun DeviceCard(device: Device, onClick: () -> Unit) {
+fun DeviceCard(device: Device, isMockMode: Boolean, onClick: () -> Unit) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -214,8 +228,32 @@ fun DeviceCard(device: Device, onClick: () -> Unit) {
             Divider()
             Text("坐标：${formatCoordinates(device.gps)}")
             Text("最近报警：${device.lastAlarmType?.let { alarmLabel(it) } ?: "暂无"}")
-            Text("最后上报：${device.lastSeenAt ?: "暂无"}")
-            Text("绑定监护人：${device.familyCount} / ${device.maxFamilyCount}")
+            Text("最后上报：${formatDateTime(device.lastSeenAt)}")
+            Text("绑定监护人：${guardianBindingText(device, isMockMode)}")
+        }
+    }
+}
+
+
+@Composable
+fun DeviceSyncEntryCard(onOpenMqttTest: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, Color(0xFFD8E2F3)),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFF8FAFC))
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFFEFF6FF)) {
+                    Icon(Icons.Default.Settings, contentDescription = null, tint = AccentBlue, modifier = Modifier.padding(8.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text("设备联调工具", fontWeight = FontWeight.Bold)
+                    Text("仅测试阶段使用：直连 MQTT，验证 RK2206 的 SOS / IMPACT 上报。", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            OutlinedButton(onClick = onOpenMqttTest, modifier = Modifier.fillMaxWidth()) { Text("进入设备同步测试") }
         }
     }
 }
@@ -317,6 +355,7 @@ fun DeviceDetailScreen(
     device: Device?,
     holderName: String,
     holderPhone: String,
+    isMockMode: Boolean,
     onBack: () -> Unit,
     onOpenAlarms: (String) -> Unit,
     onOpenStatus: (String) -> Unit,
@@ -348,8 +387,9 @@ fun DeviceDetailScreen(
                         Text("持有者：${holderName.ifBlank { device.holderName ?: "未设置" }}")
                         Text("持有者电话：${holderPhone.ifBlank { device.holderPhone ?: "未设置" }}")
                         Text("状态：${statusText(device.status)}")
+                        Text("绑定监护人：${guardianBindingText(device, isMockMode)}")
                         Text("当前位置坐标：${formatCoordinates(device.gps)}")
-                        Text("最后上报：${device.lastSeenAt ?: "暂无"}")
+                        Text("最后上报：${formatDateTime(device.lastSeenAt)}")
                     }
                 }
             }
@@ -361,10 +401,14 @@ fun DeviceDetailScreen(
                         ActionItem("报警记录", "未处理 / 已知晓", Icons.Default.History) { onOpenAlarms(device.deviceId) },
                         ActionItem("设备状态", "只看关键状态", Icons.Default.Settings) { onOpenStatus(device.deviceId) },
                         ActionItem("持有者信息", "姓名与手机号", Icons.Default.Call) { onOpenHolderInfo() },
-                        ActionItem("监护人", "三位同步通知", Icons.Default.Person) { onOpenContacts() },
-                        ActionItem("设备同步测试", "直连 MQTT 联调", Icons.Default.Settings) { onOpenMqttTest() }
+                        ActionItem("监护人", "三位同步通知", Icons.Default.Person) { onOpenContacts() }
                     )
                 )
+            }
+            item {
+                Divider()
+                SectionTitle("联调工具")
+                DeviceSyncEntryCard(onOpenMqttTest)
             }
             item {
                 Divider()
@@ -445,7 +489,7 @@ fun AlarmCard(alarm: AlarmEvent, onClick: () -> Unit) {
                 StatusPill(alarmStatusText(alarm.status))
             }
             Text("设备：${alarm.deviceName}")
-            Text("时间：${alarm.createdAt}")
+            Text("时间：${formatDateTime(alarm.createdAt)}")
             Text("坐标：${formatCoordinates(alarm.location)}")
         }
     }
@@ -486,7 +530,7 @@ fun AlarmDetailScreen(
                 SectionTitle("处理记录")
                 TimelineCard(
                     items = listOf(
-                        "${alarm.createdAt} 后端收到 MQTT 报警并生成 alarmId",
+                        "${formatDateTime(alarm.createdAt)} 后端收到 MQTT 报警并生成 alarmId",
                         "已通过 WebSocket 推送给在线监护人 App",
                         if (statusText == "acknowledged") "监护人已点击“我已知晓”" else "等待监护人确认处理"
                     )
@@ -538,7 +582,7 @@ fun AlarmHeroDetailCard(alarm: AlarmEvent, holderName: String, status: String, c
             Text("监护对象：${holderName.ifBlank { "未设置" }}")
             Text("设备：${alarm.deviceName}")
             Text("报警等级：${levelText(alarm.level)}")
-            Text("时间：${alarm.createdAt}")
+            Text("时间：${formatDateTime(alarm.createdAt)}")
             Text("状态：${alarmStatusText(status)}")
             Text("坐标：${formatCoordinates(alarm.location)}")
             Text("三位监护人：${contacts.count { it.phone.isNotBlank() }} / 3 已配置；正式后端需向三位绑定 App 同步推送。")
@@ -564,6 +608,7 @@ fun TimelineCard(items: List<String>) {
 @Composable
 fun StatusScreen(
     device: Device?,
+    isMockMode: Boolean,
     onBack: () -> Unit,
     onOpenLocation: (String) -> Unit,
     onOpenAlarms: (String) -> Unit,
@@ -598,9 +643,12 @@ fun StatusScreen(
                         StatusInfoCard("设备编号", device.deviceId, Icons.Default.Info)
                         StatusInfoCard("设备状态", statusText(device.status), Icons.Default.CheckCircle)
                         StatusInfoCard("当前位置坐标", formatCoordinates(device.gps), Icons.Default.LocationOn)
-                        StatusInfoCard("绑定监护人", "${device.familyCount} / ${device.maxFamilyCount}", Icons.Default.Person)
-                        StatusInfoCard("最后上报", device.lastSeenAt ?: "暂无", Icons.Default.CheckCircle)
+                        StatusInfoCard("绑定监护人", guardianBindingText(device, isMockMode), Icons.Default.Person)
+                        StatusInfoCard("最后上报", formatDateTime(device.lastSeenAt), Icons.Default.CheckCircle)
                     }
+                }
+                item {
+                    BindingSourceNotice(isMockMode = isMockMode)
                 }
             }
             item { OutlinedButton(onClick = onBack) { Text("返回") } }
@@ -612,8 +660,9 @@ fun StatusScreen(
 @Composable
 fun LocationScreen(device: Device?, onBack: () -> Unit) {
     val context = LocalContext.current
+    var showMap by remember { mutableStateOf(true) }
     Scaffold(topBar = { TopAppBar(title = { Text("查看位置") }) }) { padding ->
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
@@ -621,28 +670,60 @@ fun LocationScreen(device: Device?, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (device?.gps?.available == true && device.gps.lat != null && device.gps.lng != null) {
-                OpenStreetMapView(device = device)
                 val coordinates = formatCoordinates(device.gps)
-                Text("坐标：$coordinates")
-                Text("更新时间：${device.gps.time ?: device.lastSeenAt ?: "暂无"}")
-                if (device.gps.isMock) {
-                    Text("当前为演示坐标；设备端接入 GPS MQTT 上报后会替换为真实坐标。", color = WarningAmber)
+                item {
+                    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, SoftBorder)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("当前位置经纬度", fontWeight = FontWeight.Bold)
+                            Text("纬度：${"%.6f".format(device.gps.lat)}")
+                            Text("经度：${"%.6f".format(device.gps.lng)}")
+                            Text("更新时间：${formatDateTime(device.gps.time?.takeIf { it.isNotBlank() } ?: device.lastSeenAt)}")
+                            Text("数据来源：${gpsSourceText(device.gps)}")
+                            if (device.gps.isMock) {
+                                Text("当前为演示坐标；设备端接入 GPS MQTT 上报后会替换为真实坐标。", color = WarningAmber)
+                            } else {
+                                Text("当前为设备 GPS 坐标。", color = CalmGreen)
+                            }
+                        }
+                    }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { copyCoordinates(context, coordinates) }) { Text("复制坐标") }
-                    OutlinedButton(onClick = { openExternalMap(context, device) }) { Text("外部地图打开") }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { copyCoordinates(context, coordinates) }) { Text("复制经纬度") }
+                        OutlinedButton(onClick = { openExternalMap(context, device) }) { Text("外部地图打开") }
+                    }
+                }
+                item {
+                    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, SoftBorder)) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Icon(Icons.Default.LocationOn, contentDescription = null, tint = AccentBlue)
+                                Column(Modifier.weight(1f)) {
+                                    Text("地图预览", fontWeight = FontWeight.Bold)
+                                    Text("地图瓦片需要联网加载，首次打开可能较慢；经纬度会先显示，不影响定位信息使用。", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { showMap = !showMap }) { Text(if (showMap) "隐藏地图" else "显示地图") }
+                                OutlinedButton(onClick = { showMap = false; showMap = true }) { Text("重载地图") }
+                            }
+                            if (showMap) OpenStreetMapView(device = device)
+                        }
+                    }
                 }
             } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(320.dp)
-                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(20.dp)),
-                    contentAlignment = Alignment.Center
-                ) { Text("等待设备上报 GPS 坐标") }
-                Text("坐标：等待上报")
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp)
+                            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(20.dp)),
+                        contentAlignment = Alignment.Center
+                    ) { Text("等待设备上报 GPS 经纬度") }
+                }
+                item { Text("经纬度：等待上报") }
             }
-            OutlinedButton(onClick = onBack) { Text("返回") }
+            item { OutlinedButton(onClick = onBack) { Text("返回") } }
         }
     }
 }
@@ -688,11 +769,18 @@ fun MqttTestScreen(
     mqttTopic: String,
     mqttState: String,
     lastPayload: String,
+    recentPayloads: List<String>,
+    messageCount: Int,
     lastTick: Long?,
+    foregroundServiceEnabled: Boolean,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
+    val connected = mqttState.contains("已连接") || mqttState.contains("正在监听")
+    val networkOnline = remember { mutableStateOf(isNetworkAvailable(context)) }
+    LaunchedEffect(mqttState, messageCount) { networkOnline.value = isNetworkAvailable(context) }
     Scaffold(topBar = { TopAppBar(title = { Text("设备同步测试") }) }) { padding ->
         LazyColumn(
             modifier = Modifier
@@ -702,65 +790,183 @@ fun MqttTestScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                HeroCard(
-                    title = "直连 RK2206 MQTT 联调",
-                    subtitle = "本页仅用于后端未完成前的初步测试：App 直接订阅 MQTT Broker，收到 SOS / IMPACT 后立即弹出报警。正式产品仍建议走后端转发。"
-                )
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = DeepNavy),
+                    shape = RoundedCornerShape(28.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+                ) {
+                    Column(
+                        Modifier
+                            .background(Brush.linearGradient(listOf(DeepNavy, Color(0xFF1D4ED8))))
+                            .padding(22.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Default.Settings, contentDescription = null, tint = Color.White, modifier = Modifier.size(32.dp))
+                            Text("RK2206 设备联调", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        }
+                        Text("测试阶段使用：通过前台服务监听 MQTT，切到后台后也会尽量保持 SOS / IMPACT 监听。正式版仍应走后端系统推送。", color = Color(0xFFE0ECFF))
+                        Button(
+                            onClick = onConnect,
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !foregroundServiceEnabled,
+                            colors = ButtonDefaults.buttonColors(containerColor = CalmGreen)
+                        ) { Text(if (foregroundServiceEnabled) "前台监听服务运行中" else "启动前台监听服务") }
+                        OutlinedButton(onClick = onDisconnect, modifier = Modifier.fillMaxWidth()) { Text("停止前台监听") }
+                    }
+                }
             }
             item {
                 Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), border = BorderStroke(1.dp, SoftBorder)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("连接参数", fontWeight = FontWeight.Bold)
+                        Text("报警通道状态", fontWeight = FontWeight.Bold)
+                        StatusPill(if (foregroundServiceEnabled) "前台服务运行中" else "前台服务未运行")
+                        Text("MQTT 状态：$mqttState")
+                        Text("网络状态：${if (networkOnline.value) "当前网络可用" else "当前网络不可用，请检查 Wi-Fi/局域网"}")
+                        Divider()
+                        Text("当前模式：直连 MQTT 设备联调模式")
+                        Text("正式模式：后端 WebSocket + 系统推送，当前为预留说明")
                         Text("Broker：$mqttHost:$mqttPort")
                         Text("Topic：$mqttTopic")
-                        Text("正式报警：SOS、IMPACT")
-                        Text("忽略事件：LOW、MED、其他本地障碍提醒")
-                    }
-                }
-            }
-            item {
-                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF6FF))) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("当前状态", fontWeight = FontWeight.Bold, color = AccentBlue)
-                        Text(mqttState)
+                        Text("消息计数：$messageCount")
                         Text("最近 tick：${lastTick?.toString() ?: "暂无"}")
+                        Text("正式报警：SOS、IMPACT；忽略：LOW、MED、其他本地障碍提醒。")
                     }
                 }
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onConnect) { Text("连接并监听") }
-                    OutlinedButton(onClick = onDisconnect) { Text("断开") }
-                    OutlinedButton(onClick = onBack) { Text("返回") }
-                }
+                SectionTitle("报警通道自检")
+                SelfCheckCard(
+                    networkOnline = networkOnline.value,
+                    foregroundServiceEnabled = foregroundServiceEnabled,
+                    mqttState = mqttState,
+                    messageCount = messageCount,
+                    notificationAllowed = isNotificationAllowed(context)
+                )
             }
             item {
-                SectionTitle("最近收到的 MQTT 原始消息")
-                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, SoftBorder)) {
-                    Text(
-                        text = lastPayload,
-                        modifier = Modifier.padding(16.dp),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+                SectionTitle("联调诊断")
+                DiagnosticCard(
+                    mqttHost = mqttHost,
+                    mqttPort = mqttPort,
+                    mqttTopic = mqttTopic,
+                    mqttState = mqttState,
+                    messageCount = messageCount,
+                    lastPayload = lastPayload
+                )
+            }
+            item {
+                SectionTitle("权限与正式版提醒")
+                PermissionGuideCard()
+            }
+
+            item {
+                SectionTitle("最近收到的 MQTT 消息")
+                Text("最多只保留最近 20 条，避免长时间联调时页面列表无限增长。", style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = { shareTestLogs(context, mqttState, recentPayloads) }, enabled = recentPayloads.isNotEmpty()) {
+                    Text("导出测试日志")
+                }
+            }
+            if (recentPayloads.isEmpty()) {
+                item {
+                    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, SoftBorder)) {
+                        Text("暂无消息。连接后触发设备 SOS 或 IMPACT。", modifier = Modifier.padding(16.dp))
+                    }
+                }
+            } else {
+                items(recentPayloads) { payload ->
+                    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, SoftBorder)) {
+                        Text(text = payload, modifier = Modifier.padding(14.dp), style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
             item {
                 SectionTitle("测试步骤")
                 TimelineCard(
                     items = listOf(
-                        "确认测试电脑或手机与 MQTT Broker 10.199.232.249 处于可互通网络。",
-                        "点击“连接并监听”，状态显示已连接后保持 App 打开。",
+                        "确认手机、RK2206 和 MQTT Broker 10.199.232.249 处于同一可互通网络。",
+                        "点击“启动前台监听服务”，通知栏出现“智能盲杖设备监听中”。",
                         "按下 RK2206 的 SOS，或触发 IMPACT。",
-                        "App 收到 {\"device\":\"rk2206\",\"alarm\":\"SOS/IMPACT\",\"tick\":123456} 后会弹出全屏报警并进入历史记录。"
+                        "App 收到 {\"device\":\"rk2206\",\"alarm\":\"SOS/IMPACT\",\"tick\":123456} 后会弹出全屏报警并进入历史记录。可尝试锁屏或切后台后再次触发。",
+                        "同一设备同一报警 10 秒内重复触发会自动去重，避免反复弹窗。"
                     )
                 )
             }
             item {
-                Text(
-                    "说明：tick 是设备运行计数，不是真实时间。App 报警时间仍由手机/后端生成。GPS 尚未接入 MQTT 时，位置页继续显示演示坐标或等待上报。",
-                    color = WarningAmber
-                )
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFBEB))) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("联调说明", fontWeight = FontWeight.Bold, color = WarningAmber)
+                        Text("tick 是设备运行计数，不是真实时间。报警 createdAt 后续应由后端生成。GPS 尚未接入 MQTT 时，位置页继续显示演示经纬度或等待上报。")
+                        Text("前台服务只能提高联调阶段的后台存活率，不能保证 App 被系统彻底杀死后仍可收到报警。正式产品应采用 RK2206 → MQTT → 后端 → WebSocket/系统推送 → App。")
+                    }
+                }
             }
+            item { OutlinedButton(onClick = onBack) { Text("返回") } }
+        }
+    }
+}
+
+@Composable
+fun SelfCheckCard(
+    networkOnline: Boolean,
+    foregroundServiceEnabled: Boolean,
+    mqttState: String,
+    messageCount: Int,
+    notificationAllowed: Boolean
+) {
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), border = BorderStroke(1.dp, SoftBorder)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("用于快速判断当前手机是否具备报警接收条件。", style = MaterialTheme.typography.bodySmall)
+            CheckLine("网络可用", networkOnline)
+            CheckLine("通知权限", notificationAllowed)
+            CheckLine("前台监听服务", foregroundServiceEnabled)
+            CheckLine("MQTT 已连接", mqttState.contains("已连接") || mqttState.contains("正在监听"))
+            CheckLine("已收到测试消息", messageCount > 0)
+        }
+    }
+}
+
+@Composable
+fun CheckLine(label: String, ok: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(if (ok) Icons.Default.CheckCircle else Icons.Default.Warning, contentDescription = null, tint = if (ok) CalmGreen else WarningAmber)
+        Text("$label：${if (ok) "正常" else "待处理"}")
+    }
+}
+
+@Composable
+fun DiagnosticCard(
+    mqttHost: String,
+    mqttPort: Int,
+    mqttTopic: String,
+    mqttState: String,
+    messageCount: Int,
+    lastPayload: String
+) {
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), border = BorderStroke(1.dp, SoftBorder)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("当前模式：直连 MQTT 联调模式")
+            Text("后端模式：已预留，正式版应使用 WebSocket + 系统推送")
+            Text("Broker：$mqttHost:$mqttPort")
+            Text("Topic：$mqttTopic")
+            Text("MQTT 状态：$mqttState")
+            Text("收到消息数：$messageCount")
+            Text("最后消息：$lastPayload", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+fun PermissionGuideCard() {
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFF8FAFC)), border = BorderStroke(1.dp, SoftBorder)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("正式版前必须重点检查", fontWeight = FontWeight.Bold)
+            Text("1. 通知权限：用于 SOS / IMPACT 报警提醒。")
+            Text("2. 后台运行/电池优化：用于联调阶段前台服务。")
+            Text("3. 系统推送：正式版应由后端触发推送，解决 App 被杀后台后的报警到达问题。")
+            Text("4. 手机网络：监护人手机断网时必须明确提示报警通道异常。")
         }
     }
 }
@@ -811,29 +1017,69 @@ fun HolderInfoScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ContactsScreen(contacts: List<EmergencyContact>, onBack: () -> Unit) {
+fun ContactsScreen(
+    contacts: List<EmergencyContact>,
+    onSaveContact: suspend (index: Int, name: String, phone: String) -> Unit,
+    onBack: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val names = remember(contacts) { contacts.map { mutableStateOf(it.name) } }
+    val phones = remember(contacts) { contacts.map { mutableStateOf(it.phone) } }
+    var message by remember { mutableStateOf<String?>(null) }
     Scaffold(topBar = { TopAppBar(title = { Text("三位监护人") }) }) { padding ->
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            HeroCard("三位监护人同步接收", "第一版由后端通过 WebSocket 推送给在线 App；正式产品再接入系统级推送。")
-            contacts.forEachIndexed { index, contact ->
-                ListItem(
-                    leadingContent = { Icon(Icons.Default.Person, contentDescription = null, tint = AccentBlue) },
-                    headlineContent = { Text(contact.name.ifBlank { "监护人 ${index + 1}" }) },
-                    supportingContent = { Text(contact.phone.ifBlank { "暂未设置" }) }
-                )
-                Divider()
+            item { HeroCard("三位监护人同步接收", "当前版本支持修改监护人姓名和手机号；设备状态页会按本地配置数量即时更新。正式版必须由后端保存、统计并强制限制最多 3 位。") }
+            items((0 until 3).toList()) { index ->
+                val nameState = names.getOrNull(index) ?: remember { mutableStateOf("监护人 ${index + 1}") }
+                val phoneState = phones.getOrNull(index) ?: remember { mutableStateOf("") }
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), border = BorderStroke(1.dp, SoftBorder)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Default.Person, contentDescription = null, tint = AccentBlue)
+                            Text("监护人 ${index + 1}", fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedTextField(
+                            value = nameState.value,
+                            onValueChange = { nameState.value = it },
+                            label = { Text("姓名") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = phoneState.value,
+                            onValueChange = { phoneState.value = filterPhone(it) },
+                            label = { Text("手机号") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(onClick = {
+                            scope.launch {
+                                onSaveContact(index, nameState.value.trim(), phoneState.value.trim())
+                                message = "监护人 ${index + 1} 已保存"
+                            }
+                        }) { Text("保存监护人 ${index + 1}") }
+                    }
+                }
             }
-            Text("最多绑定 3 位监护人必须由后端强制限制；App 只做前端提示。")
-            OutlinedButton(onClick = onBack) { Text("返回") }
+            item { message?.let { Text(it, color = CalmGreen) } }
+            item {
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFBEB))) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("正式版说明", fontWeight = FontWeight.Bold, color = WarningAmber)
+                        Text("App 端可以编辑展示，但最多 3 位监护人的绑定限制、手机号保存和报警同步推送必须由后端强制实现。")
+                    }
+                }
+            }
+            item { OutlinedButton(onClick = onBack) { Text("返回") } }
         }
     }
 }
+
 
 @Composable
 fun AlarmPopup(
@@ -884,7 +1130,7 @@ fun AlarmPopup(
                     Divider()
                     Text("持有者：${holderName.ifBlank { "未设置" }}")
                     Text("设备：${alarm.deviceName}")
-                    Text("时间：${alarm.createdAt}")
+                    Text("时间：${formatDateTime(alarm.createdAt)}")
                     Text("坐标：${formatCoordinates(alarm.location)}")
                     Text("三位监护人同步通知：${contacts.count { it.phone.isNotBlank() }} / 3 已配置")
                     Button(
@@ -949,6 +1195,22 @@ fun ActionCard(action: ActionItem, modifier: Modifier = Modifier) {
             }
             Text(action.title, fontWeight = FontWeight.Bold)
             Text(action.subtitle, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+
+@Composable
+fun BindingSourceNotice(isMockMode: Boolean) {
+    val text = if (isMockMode) {
+        "当前为演示/直连联调模式，绑定监护人数量按本机已填写手机号统计，仅用于测试展示；正式版会以后端返回的 familyCount / maxFamilyCount 为准。"
+    } else {
+        "当前为后端接口模式，绑定监护人数量应由后端统计并返回；后端需强制限制最多 3 位监护人。"
+    }
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFBEB)), border = BorderStroke(1.dp, Color(0xFFFDE68A))) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("绑定数量说明", fontWeight = FontWeight.Bold, color = WarningAmber)
+            Text(text, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -1021,9 +1283,15 @@ fun alarmColor(type: String): Color = when (normalizeAlarmType(type)) {
     else -> WarningAmber
 }
 
+fun guardianBindingText(device: Device, isMockMode: Boolean): String {
+    val count = device.familyCount.coerceIn(0, device.maxFamilyCount.coerceAtLeast(0))
+    val base = "$count / ${device.maxFamilyCount}"
+    return if (isMockMode) "$base（本地配置，待后端同步）" else "$base（后端同步）"
+}
+
 fun formatCoordinates(gps: GpsInfo?): String {
-    if (gps?.available != true || gps.lat == null || gps.lng == null) return "等待 GPS 上报"
-    return "${"%.6f".format(gps.lat)}, ${"%.6f".format(gps.lng)}"
+    if (gps?.available != true || gps.lat == null || gps.lng == null) return "等待 GPS 经纬度上报"
+    return "纬度 ${"%.6f".format(gps.lat)}，经度 ${"%.6f".format(gps.lng)}"
 }
 
 fun formatElapsed(seconds: Int): String {
@@ -1050,4 +1318,54 @@ fun openExternalMap(context: Context, device: Device) {
     }.onFailure {
         Toast.makeText(context, "未找到可打开地图的应用", Toast.LENGTH_SHORT).show()
     }
+}
+
+fun formatDateTime(value: String?): String {
+    if (value.isNullOrBlank()) return "暂无"
+    val zone = ZoneId.of("Asia/Shanghai")
+    val output = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+    return runCatching { OffsetDateTime.parse(value).atZoneSameInstant(zone).format(output) }
+        .recoverCatching { ZonedDateTime.parse(value).withZoneSameInstant(zone).format(output) }
+        .recoverCatching { LocalDateTime.parse(value).format(output) }
+        .getOrElse {
+            if (value.contains('T')) value.replace('T', ' ').substringBefore('+').substringBefore('Z') else value
+        }
+}
+
+fun gpsSourceText(gps: GpsInfo?): String = when {
+    gps?.available != true -> "等待设备 GPS 经纬度上报"
+    gps.isMock -> "演示坐标"
+    else -> "设备真实 GPS 坐标"
+}
+
+fun isNotificationAllowed(context: Context): Boolean {
+    return if (Build.VERSION.SDK_INT >= 33) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    } else true
+}
+
+fun isNetworkAvailable(context: Context): Boolean {
+    val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    val network = manager.activeNetwork ?: return false
+    val capabilities = manager.getNetworkCapabilities(network) ?: return false
+    return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+}
+
+fun shareTestLogs(context: Context, mqttState: String, payloads: List<String>) {
+    val exportedAt = ZonedDateTime.now(ZoneId.of("Asia/Shanghai"))
+        .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+    val body = buildString {
+        appendLine("智能盲杖设备联调日志")
+        appendLine("导出时间：$exportedAt")
+        appendLine("MQTT 状态：$mqttState")
+        appendLine("最近消息数量：${payloads.size}")
+        appendLine("------------------------------")
+        payloads.forEachIndexed { index, payload -> appendLine("${index + 1}. $payload") }
+    }
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, "智能盲杖设备联调日志")
+        putExtra(Intent.EXTRA_TEXT, body)
+    }
+    context.startActivity(Intent.createChooser(intent, "导出测试日志"))
 }

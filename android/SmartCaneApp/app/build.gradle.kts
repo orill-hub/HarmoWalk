@@ -12,7 +12,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "0.5-device-test"
+        versionName = "0.8-backend-ready"
 
         buildConfigField("String", "API_BASE_URL", "\"http://10.199.232.249:8080/\"")
         buildConfigField("String", "WS_BASE_URL", "\"ws://10.199.232.249:8080/ws/alarms\"")

@@ -1,63 +1,44 @@
-# 设备 MQTT 直连测试说明
+# 设备 MQTT 联调测试指南
+
+## 当前版本
+
+SmartCaneApp v0.7 Foreground Device Test
 
 ## 测试目标
 
-在后端 REST API / WebSocket 尚未完成时，Android App 直接订阅设备 MQTT Topic，验证真实 RK2206 的 SOS / IMPACT 能否被 App 收到并触发报警 UI。
+验证真实 RK2206 设备触发 SOS / IMPACT 后，Android 真机可以通过前台服务监听 MQTT 并收到报警。
 
-## MQTT 参数
+## MQTT 配置
 
-```text
-Broker: 10.199.232.249
-Port: 1883
-Username: 空
-Password: 空
-Topic: rk2206/alarm
-```
+- Broker：10.199.232.249
+- Port：1883
+- Topic：rk2206/alarm
+- Username / Password：空
 
-## 当前正式报警类型
+## 正式报警类型
 
 ```json
 {"device":"rk2206","alarm":"SOS","tick":123456}
-```
-
-```json
 {"device":"rk2206","alarm":"IMPACT","tick":123456}
 ```
 
-## LOW 的处理
+LOW / MED 不进入 App，不弹窗、不通知、不入历史。
 
-LOW 是盲杖本地低级障碍提醒，当前不上传 App。即使 App 测试时收到 LOW，也不应弹窗、不应通知、不应进入报警历史。
+## 真机测试步骤
 
-## App 测试路径
+1. 手机连接与 RK2206 / MQTT Broker 同一局域网。
+2. 安装并打开 App。
+3. 允许通知权限。
+4. 进入“设备同步测试”。
+5. 点击“启动前台监听服务”。
+6. 检查通知栏是否出现“智能盲杖设备监听中”。
+7. 触发 RK2206 SOS 或 IMPACT。
+8. App 应收到 MQTT 原始消息，并弹出报警通知/全屏报警。
+9. 可切后台、锁屏后再次触发，测试前台服务后台监听能力。
+10. 使用“导出测试日志”发送最近 20 条 MQTT 消息给队友排查。
 
-```text
-打开 App
-↓
-进入设备详情或首页
-↓
-点击“设备同步测试”
-↓
-点击“连接并监听”
-↓
-触发 RK2206 SOS / IMPACT
-↓
-App 弹出全屏报警
-```
+## 注意事项
 
-## 成功标准
-
-- App 显示 MQTT 已连接。
-- 页面能看到最近收到的原始 MQTT JSON。
-- SOS 触发后 App 弹出 SOS 求救。
-- IMPACT 触发后 App 弹出跌倒/撞击报警。
-- 报警历史中能看到 SOS / IMPACT。
-
-## 网络检查
-
-在另一台电脑测试时，必须确认这台电脑或手机能访问 Broker：
-
-```text
-ping 10.199.232.249
-```
-
-如果 ping 不通，先解决网络问题。Android App 无法跨网络直接连接内网 Broker。
+- 前台服务能提升后台存活率，但不能替代正式系统推送。
+- 如果用户强行停止 App、手机断网、系统杀掉服务，仍可能收不到。
+- 正式版需要后端 + 系统推送作为报警兜底。
