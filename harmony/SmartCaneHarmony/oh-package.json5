@@ -1,0 +1,11 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "smart-cane-harmony",
+  "version": "0.1.0",
+  "description": "SmartCane HarmonyOS DevEco scaffold",
+  "main": "",
+  "author": "",
+  "license": "Apache-2.0",
+  "dependencies": {},
+  "devDependencies": {}
+}

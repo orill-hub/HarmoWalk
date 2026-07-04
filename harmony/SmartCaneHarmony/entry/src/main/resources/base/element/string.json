@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "SmartCane Harmony entry module"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "SmartCane"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "SmartCane"
+    }
+  ]
+}
