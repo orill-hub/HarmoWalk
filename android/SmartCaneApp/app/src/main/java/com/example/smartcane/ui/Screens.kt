@@ -14,6 +14,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -67,8 +68,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -730,7 +733,11 @@ fun LocationScreen(device: Device?, onBack: () -> Unit) {
                                 OutlinedButton(onClick = { showMap = !showMap }) { Text(if (showMap) "隐藏地图" else "显示地图") }
                                 OutlinedButton(onClick = { showMap = false; showMap = true }) { Text("重载地图") }
                             }
-                            if (showMap) AmapWebMapView(device = device)
+                            if (showMap) {
+                                BuiltInLocationMap(device = device, address = addressText)
+                                Text("高德在线预览", fontWeight = FontWeight.Bold)
+                                AmapWebMapView(device = device)
+                            }
                         }
                     }
                 }
@@ -747,6 +754,48 @@ fun LocationScreen(device: Device?, onBack: () -> Unit) {
                 item { Text("位置：等待上报") }
             }
             item { OutlinedButton(onClick = onBack) { Text("返回") } }
+        }
+    }
+}
+
+@Composable
+fun BuiltInLocationMap(device: Device, address: String) {
+    val lat = device.gps.lat ?: return
+    val lng = device.gps.lng ?: return
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(260.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color(0xFFEFF6FF))
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            drawRect(Color(0xFFE0F2FE))
+            drawRect(Color(0xFFE8F5E9), topLeft = Offset(size.width * 0.05f, size.height * 0.06f), size = androidx.compose.ui.geometry.Size(size.width * 0.32f, size.height * 0.24f))
+            drawRect(Color(0xFFFFF7ED), topLeft = Offset(size.width * 0.60f, size.height * 0.12f), size = androidx.compose.ui.geometry.Size(size.width * 0.28f, size.height * 0.20f))
+            drawLine(Color.White, Offset(0f, size.height * 0.62f), Offset(size.width, size.height * 0.38f), strokeWidth = 34f)
+            drawLine(Color(0xFFCBD5E1), Offset(0f, size.height * 0.62f), Offset(size.width, size.height * 0.38f), strokeWidth = 3f)
+            drawLine(Color.White, Offset(size.width * 0.16f, 0f), Offset(size.width * 0.82f, size.height), strokeWidth = 26f)
+            drawLine(Color(0xFFCBD5E1), Offset(size.width * 0.16f, 0f), Offset(size.width * 0.82f, size.height), strokeWidth = 3f)
+            drawLine(Color.White, Offset(size.width * 0.08f, size.height * 0.22f), Offset(size.width * 0.92f, size.height * 0.76f), strokeWidth = 18f)
+            drawLine(Color(0xFFE2E8F0), Offset(size.width * 0.08f, size.height * 0.22f), Offset(size.width * 0.92f, size.height * 0.76f), strokeWidth = 2f)
+            val center = Offset(size.width * 0.52f, size.height * 0.50f)
+            drawCircle(Color(0x332563EB), radius = 58f, center = center)
+            drawCircle(AccentBlue, radius = 20f, center = center)
+            drawCircle(Color.White, radius = 8f, center = center)
+            drawCircle(AccentBlue, radius = 58f, center = center, style = Stroke(width = 3f))
+        }
+        Card(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(12.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White)
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("内置示意地图", fontWeight = FontWeight.Bold)
+                Text(address, style = MaterialTheme.typography.bodySmall)
+                Text("纬度 ${"%.6f".format(lat)}，经度 ${"%.6f".format(lng)}", style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }

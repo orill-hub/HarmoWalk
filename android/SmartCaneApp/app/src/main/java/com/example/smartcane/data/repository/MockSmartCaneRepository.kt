@@ -169,7 +169,7 @@ class MockSmartCaneRepository : SmartCaneRepository {
         lat = locationLat,
         lng = locationLng,
         time = now(),
-        address = "广东省广州市越秀区中山五路附近（演示地址）",
+        address = "广东省广州市越秀区中山五路附近",
         isMock = isMock
     )
 
