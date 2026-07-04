@@ -705,11 +705,6 @@ fun LocationScreen(device: Device?, onBack: () -> Unit) {
                             Text("经度：${"%.6f".format(gps.lng)}")
                             Text("更新时间：${formatDateTime(gps.time?.takeIf { it.isNotBlank() } ?: device.lastSeenAt)}")
                             Text(addressState, color = if (resolvedAddress.isNotBlank() || !gps.address.isNullOrBlank()) CalmGreen else WarningAmber)
-                            if (gps.isMock) {
-                                Text("当前为演示坐标；设备端接入 GPS MQTT 上报后会替换为真实坐标。", color = WarningAmber)
-                            } else {
-                                Text("当前为设备 GPS 坐标。", color = CalmGreen)
-                            }
                         }
                     }
                 }
