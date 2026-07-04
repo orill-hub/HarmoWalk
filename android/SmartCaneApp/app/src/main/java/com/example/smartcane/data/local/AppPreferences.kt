@@ -13,6 +13,12 @@ import com.example.smartcane.data.model.EmergencyContact
 
 private val Context.dataStore by preferencesDataStore(name = "smart_cane_preferences")
 
+data class MqttConfig(
+    val host: String,
+    val port: Int,
+    val topic: String
+)
+
 class AppPreferences(private val context: Context) {
     private val clientIdKey = stringPreferencesKey("client_id")
     private val clientNameKey = stringPreferencesKey("client_name")
@@ -24,6 +30,9 @@ class AppPreferences(private val context: Context) {
     private val contact2PhoneKey = stringPreferencesKey("contact_2_phone")
     private val contact3NameKey = stringPreferencesKey("contact_3_name")
     private val contact3PhoneKey = stringPreferencesKey("contact_3_phone")
+    private val mqttHostKey = stringPreferencesKey("mqtt_host")
+    private val mqttPortKey = stringPreferencesKey("mqtt_port")
+    private val mqttTopicKey = stringPreferencesKey("mqtt_topic")
 
     val clientIdFlow: Flow<String?> = context.dataStore.data.map { it[clientIdKey] }
 
@@ -78,5 +87,21 @@ class AppPreferences(private val context: Context) {
             }
         }
     }
-}
 
+    suspend fun getMqttConfig(defaultHost: String, defaultPort: Int, defaultTopic: String): MqttConfig {
+        val prefs = context.dataStore.data.first()
+        return MqttConfig(
+            host = prefs[mqttHostKey]?.takeIf { it.isNotBlank() } ?: defaultHost,
+            port = prefs[mqttPortKey]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: defaultPort,
+            topic = prefs[mqttTopicKey]?.takeIf { it.isNotBlank() } ?: defaultTopic
+        )
+    }
+
+    suspend fun setMqttConfig(config: MqttConfig) {
+        context.dataStore.edit { prefs ->
+            prefs[mqttHostKey] = config.host
+            prefs[mqttPortKey] = config.port.toString()
+            prefs[mqttTopicKey] = config.topic
+        }
+    }
+}

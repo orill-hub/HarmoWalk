@@ -34,7 +34,7 @@ class MqttForegroundService : Service() {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
-            ACTION_START, null -> startListening()
+            ACTION_START, null -> startListening(intent)
         }
         return START_STICKY
     }
@@ -46,17 +46,20 @@ class MqttForegroundService : Service() {
         super.onDestroy()
     }
 
-    private fun startListening() {
+    private fun startListening(intent: Intent?) {
         if (mqttClient != null) return
+        val host = intent?.getStringExtra(EXTRA_HOST)?.takeIf { it.isNotBlank() } ?: BuildConfig.MQTT_HOST
+        val port = intent?.getIntExtra(EXTRA_PORT, BuildConfig.MQTT_PORT)?.takeIf { it in 1..65535 } ?: BuildConfig.MQTT_PORT
+        val topic = intent?.getStringExtra(EXTRA_TOPIC)?.takeIf { it.isNotBlank() } ?: BuildConfig.MQTT_TOPIC
         startForeground(
             NotificationHelper.MQTT_SERVICE_NOTIFICATION_ID,
             NotificationHelper.buildMqttServiceNotification(this, "设备监听启动中")
         )
-        broadcastState("前台服务已启动，正在连接 MQTT")
+        broadcastState("前台服务已启动，正在连接 MQTT：$host:$port")
         mqttClient = DirectMqttDeviceClient(
-            host = BuildConfig.MQTT_HOST,
-            port = BuildConfig.MQTT_PORT,
-            topic = BuildConfig.MQTT_TOPIC,
+            host = host,
+            port = port,
+            topic = topic,
             deviceAlias = BuildConfig.MQTT_DEVICE_ALIAS,
             onStateChanged = { state ->
                 broadcastState(state)
@@ -106,6 +109,7 @@ class MqttForegroundService : Service() {
             intent.putExtra(EXTRA_LAT, gps.lat)
             intent.putExtra(EXTRA_LNG, gps.lng)
             intent.putExtra(EXTRA_GPS_TIME, gps.time.orEmpty())
+            intent.putExtra(EXTRA_ADDRESS, gps.address.orEmpty())
         }
         sendPackageBroadcast(intent)
     }
@@ -127,9 +131,13 @@ class MqttForegroundService : Service() {
         const val EXTRA_PAYLOAD = "payload"
         const val EXTRA_ALARM_TYPE = "alarmType"
         const val EXTRA_TICK = "tick"
+        const val EXTRA_HOST = "host"
+        const val EXTRA_PORT = "port"
+        const val EXTRA_TOPIC = "topic"
         const val EXTRA_GPS_VALID = "gpsValid"
         const val EXTRA_LAT = "lat"
         const val EXTRA_LNG = "lng"
         const val EXTRA_GPS_TIME = "gpsTime"
+        const val EXTRA_ADDRESS = "address"
     }
 }

@@ -10,6 +10,8 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -82,13 +84,13 @@ import com.example.smartcane.data.model.EmergencyContact
 import com.example.smartcane.data.model.GpsInfo
 import com.example.smartcane.data.model.alarmDescriptionOf
 import com.example.smartcane.data.model.normalizeAlarmType
+import com.example.smartcane.BuildConfig
+import com.example.smartcane.location.AmapReverseGeocoder
+import com.example.smartcane.location.CoordinateUtils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
-import org.osmdroid.util.GeoPoint
-import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.Marker
+import kotlinx.coroutines.withContext
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -199,7 +201,7 @@ fun GuardianDashboardCard(devices: List<Device>, holderName: String, holderPhone
             Text("监护对象：${holderName.ifBlank { primaryDevice?.holderName ?: "未设置" }}", color = Color.White)
             Text("持有者电话：${holderPhone.ifBlank { primaryDevice?.holderPhone ?: "未设置" }}", color = Color.White)
             primaryDevice?.let { Text("监护人绑定：${guardianBindingText(it, isMockMode)}", color = Color.White) }
-            Text("当前位置：${formatCoordinates(primaryDevice?.gps)}", color = Color.White)
+            Text("当前位置：${formatLocationSummary(primaryDevice?.gps)}", color = Color.White)
             Text("最后上报：${formatDateTime(primaryDevice?.lastSeenAt)}", color = Color.White)
         }
     }
@@ -226,7 +228,7 @@ fun DeviceCard(device: Device, isMockMode: Boolean, onClick: () -> Unit) {
                 StatusPill(statusText(device.status))
             }
             Divider()
-            Text("坐标：${formatCoordinates(device.gps)}")
+            Text("位置：${formatLocationSummary(device.gps)}")
             Text("最近报警：${device.lastAlarmType?.let { alarmLabel(it) } ?: "暂无"}")
             Text("最后上报：${formatDateTime(device.lastSeenAt)}")
             Text("绑定监护人：${guardianBindingText(device, isMockMode)}")
@@ -388,7 +390,7 @@ fun DeviceDetailScreen(
                         Text("持有者电话：${holderPhone.ifBlank { device.holderPhone ?: "未设置" }}")
                         Text("状态：${statusText(device.status)}")
                         Text("绑定监护人：${guardianBindingText(device, isMockMode)}")
-                        Text("当前位置坐标：${formatCoordinates(device.gps)}")
+                        Text("当前位置：${formatLocationSummary(device.gps)}")
                         Text("最后上报：${formatDateTime(device.lastSeenAt)}")
                     }
                 }
@@ -490,7 +492,7 @@ fun AlarmCard(alarm: AlarmEvent, onClick: () -> Unit) {
             }
             Text("设备：${alarm.deviceName}")
             Text("时间：${formatDateTime(alarm.createdAt)}")
-            Text("坐标：${formatCoordinates(alarm.location)}")
+            Text("位置：${formatLocationSummary(alarm.location)}")
         }
     }
 }
@@ -584,7 +586,7 @@ fun AlarmHeroDetailCard(alarm: AlarmEvent, holderName: String, status: String, c
             Text("报警等级：${levelText(alarm.level)}")
             Text("时间：${formatDateTime(alarm.createdAt)}")
             Text("状态：${alarmStatusText(status)}")
-            Text("坐标：${formatCoordinates(alarm.location)}")
+            Text("位置：${formatLocationSummary(alarm.location)}")
             Text("三位监护人：${contacts.count { it.phone.isNotBlank() }} / 3 已配置；正式后端需向三位绑定 App 同步推送。")
         }
     }
@@ -642,7 +644,7 @@ fun StatusScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         StatusInfoCard("设备编号", device.deviceId, Icons.Default.Info)
                         StatusInfoCard("设备状态", statusText(device.status), Icons.Default.CheckCircle)
-                        StatusInfoCard("当前位置坐标", formatCoordinates(device.gps), Icons.Default.LocationOn)
+                        StatusInfoCard("当前位置", formatLocationSummary(device.gps), Icons.Default.LocationOn)
                         StatusInfoCard("绑定监护人", guardianBindingText(device, isMockMode), Icons.Default.Person)
                         StatusInfoCard("最后上报", formatDateTime(device.lastSeenAt), Icons.Default.CheckCircle)
                     }
@@ -661,6 +663,25 @@ fun StatusScreen(
 fun LocationScreen(device: Device?, onBack: () -> Unit) {
     val context = LocalContext.current
     var showMap by remember { mutableStateOf(true) }
+    var resolvedAddress by remember(device?.gps?.lat, device?.gps?.lng, device?.gps?.address) { mutableStateOf(device?.gps?.address.orEmpty()) }
+    var addressState by remember(device?.gps?.lat, device?.gps?.lng, device?.gps?.address) { mutableStateOf(if (device?.gps?.address.isNullOrBlank()) "等待地址解析" else "已获取具体位置") }
+    val gps = device?.gps
+
+    LaunchedEffect(gps?.lat, gps?.lng, gps?.address) {
+        if (gps?.available == true && gps.lat != null && gps.lng != null && gps.address.isNullOrBlank()) {
+            addressState = "正在解析具体位置…"
+            val result = withContext(Dispatchers.IO) {
+                AmapReverseGeocoder(BuildConfig.AMAP_WEB_SERVICE_KEY).resolveAddress(gps.lat, gps.lng)
+            }
+            result.onSuccess {
+                resolvedAddress = it
+                addressState = "已通过高德逆地理编码获取位置"
+            }.onFailure {
+                addressState = "地址解析未完成：${it.message ?: "请配置高德 Web 服务 Key 或等待后端返回 address"}"
+            }
+        }
+    }
+
     Scaffold(topBar = { TopAppBar(title = { Text("查看位置") }) }) { padding ->
         LazyColumn(
             modifier = Modifier
@@ -669,17 +690,19 @@ fun LocationScreen(device: Device?, onBack: () -> Unit) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (device?.gps?.available == true && device.gps.lat != null && device.gps.lng != null) {
-                val coordinates = formatCoordinates(device.gps)
+            if (gps?.available == true && gps.lat != null && gps.lng != null) {
+                val coordinates = formatCoordinates(gps)
+                val addressText = resolvedAddress.ifBlank { gps.address.orEmpty() }.ifBlank { "具体位置待解析，已显示经纬度" }
                 item {
                     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, SoftBorder)) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("当前位置经纬度", fontWeight = FontWeight.Bold)
-                            Text("纬度：${"%.6f".format(device.gps.lat)}")
-                            Text("经度：${"%.6f".format(device.gps.lng)}")
-                            Text("更新时间：${formatDateTime(device.gps.time?.takeIf { it.isNotBlank() } ?: device.lastSeenAt)}")
-                            Text("数据来源：${gpsSourceText(device.gps)}")
-                            if (device.gps.isMock) {
+                            Text("当前位置", fontWeight = FontWeight.Bold)
+                            Text(addressText, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text("纬度：${"%.6f".format(gps.lat)}")
+                            Text("经度：${"%.6f".format(gps.lng)}")
+                            Text("更新时间：${formatDateTime(gps.time?.takeIf { it.isNotBlank() } ?: device.lastSeenAt)}")
+                            Text(addressState, color = if (resolvedAddress.isNotBlank() || !gps.address.isNullOrBlank()) CalmGreen else WarningAmber)
+                            if (gps.isMock) {
                                 Text("当前为演示坐标；设备端接入 GPS MQTT 上报后会替换为真实坐标。", color = WarningAmber)
                             } else {
                                 Text("当前为设备 GPS 坐标。", color = CalmGreen)
@@ -689,8 +712,8 @@ fun LocationScreen(device: Device?, onBack: () -> Unit) {
                 }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { copyCoordinates(context, coordinates) }) { Text("复制经纬度") }
-                        OutlinedButton(onClick = { openExternalMap(context, device) }) { Text("外部地图打开") }
+                        Button(onClick = { copyLocation(context, addressText, coordinates) }) { Text("复制位置") }
+                        OutlinedButton(onClick = { openAmap(context, device) }) { Text("高德地图打开") }
                     }
                 }
                 item {
@@ -699,15 +722,15 @@ fun LocationScreen(device: Device?, onBack: () -> Unit) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Icon(Icons.Default.LocationOn, contentDescription = null, tint = AccentBlue)
                                 Column(Modifier.weight(1f)) {
-                                    Text("地图预览", fontWeight = FontWeight.Bold)
-                                    Text("地图瓦片需要联网加载，首次打开可能较慢；经纬度会先显示，不影响定位信息使用。", style = MaterialTheme.typography.bodySmall)
+                                    Text("高德地图预览", fontWeight = FontWeight.Bold)
+                                    Text("国内使用优先显示高德地图；地图加载慢时，文字位置和经纬度会先显示。", style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = { showMap = !showMap }) { Text(if (showMap) "隐藏地图" else "显示地图") }
                                 OutlinedButton(onClick = { showMap = false; showMap = true }) { Text("重载地图") }
                             }
-                            if (showMap) OpenStreetMapView(device = device)
+                            if (showMap) AmapWebMapView(device = device)
                         }
                     }
                 }
@@ -721,7 +744,7 @@ fun LocationScreen(device: Device?, onBack: () -> Unit) {
                         contentAlignment = Alignment.Center
                     ) { Text("等待设备上报 GPS 经纬度") }
                 }
-                item { Text("经纬度：等待上报") }
+                item { Text("位置：等待上报") }
             }
             item { OutlinedButton(onClick = onBack) { Text("返回") } }
         }
@@ -729,34 +752,29 @@ fun LocationScreen(device: Device?, onBack: () -> Unit) {
 }
 
 @Composable
-fun OpenStreetMapView(device: Device) {
+fun AmapWebMapView(device: Device) {
     val lat = device.gps.lat ?: return
     val lng = device.gps.lng ?: return
+    val gcj = CoordinateUtils.wgs84ToGcj02(lat, lng)
+    val label = Uri.encode(device.deviceName)
+    val url = "https://uri.amap.com/marker?position=${gcj.lng},${gcj.lat}&name=$label&coordinate=gaode&callnative=0"
     AndroidView(
         modifier = Modifier
             .fillMaxWidth()
-            .height(340.dp)
+            .height(360.dp)
             .clip(RoundedCornerShape(22.dp)),
         factory = { ctx ->
-            Configuration.getInstance().userAgentValue = ctx.packageName
-            MapView(ctx).apply {
-                setTileSource(TileSourceFactory.MAPNIK)
-                setMultiTouchControls(true)
-                controller.setZoom(17.0)
-                controller.setCenter(GeoPoint(lat, lng))
+            WebView(ctx).apply {
+                webViewClient = WebViewClient()
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.loadWithOverviewMode = true
+                settings.useWideViewPort = true
+                loadUrl(url)
             }
         },
-        update = { map ->
-            val point = GeoPoint(lat, lng)
-            map.controller.setCenter(point)
-            map.overlays.clear()
-            map.overlays.add(Marker(map).apply {
-                position = point
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                title = device.deviceName
-                snippet = formatCoordinates(device.gps)
-            })
-            map.invalidate()
+        update = { webView ->
+            webView.loadUrl(url)
         }
     )
 }
@@ -773,6 +791,7 @@ fun MqttTestScreen(
     messageCount: Int,
     lastTick: Long?,
     foregroundServiceEnabled: Boolean,
+    onSaveMqttConfig: (String, Int, String) -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     onBack: () -> Unit
@@ -780,6 +799,9 @@ fun MqttTestScreen(
     val context = LocalContext.current
     val connected = mqttState.contains("已连接") || mqttState.contains("正在监听")
     val networkOnline = remember { mutableStateOf(isNetworkAvailable(context)) }
+    var hostInput by remember(mqttHost) { mutableStateOf(mqttHost) }
+    var portInput by remember(mqttPort) { mutableStateOf(mqttPort.toString()) }
+    var topicInput by remember(mqttTopic) { mutableStateOf(mqttTopic) }
     LaunchedEffect(mqttState, messageCount) { networkOnline.value = isNetworkAvailable(context) }
     Scaffold(topBar = { TopAppBar(title = { Text("设备同步测试") }) }) { padding ->
         LazyColumn(
@@ -814,6 +836,54 @@ fun MqttTestScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = CalmGreen)
                         ) { Text(if (foregroundServiceEnabled) "前台监听服务运行中" else "启动前台监听服务") }
                         OutlinedButton(onClick = onDisconnect, modifier = Modifier.fillMaxWidth()) { Text("停止前台监听") }
+                    }
+                }
+            }
+            item {
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), border = BorderStroke(1.dp, SoftBorder)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("连接配置", fontWeight = FontWeight.Bold)
+                        OutlinedTextField(
+                            value = hostInput,
+                            onValueChange = { hostInput = it },
+                            label = { Text("Broker / IP") },
+                            enabled = !foregroundServiceEnabled,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = portInput,
+                            onValueChange = { portInput = it.filter(Char::isDigit) },
+                            label = { Text("端口") },
+                            enabled = !foregroundServiceEnabled,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = topicInput,
+                            onValueChange = { topicInput = it },
+                            label = { Text("Topic") },
+                            enabled = !foregroundServiceEnabled,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (foregroundServiceEnabled) {
+                            Text("修改 Broker 前请先停止前台监听。", style = MaterialTheme.typography.bodySmall, color = WarningAmber)
+                        }
+                        Button(
+                            onClick = {
+                                val port = portInput.trim().toIntOrNull()
+                                when {
+                                    hostInput.isBlank() -> Toast.makeText(context, "Broker 不能为空", Toast.LENGTH_SHORT).show()
+                                    port == null || port !in 1..65535 -> Toast.makeText(context, "端口范围应为 1-65535", Toast.LENGTH_SHORT).show()
+                                    topicInput.isBlank() -> Toast.makeText(context, "Topic 不能为空", Toast.LENGTH_SHORT).show()
+                                    else -> {
+                                        onSaveMqttConfig(hostInput.trim(), port, topicInput.trim())
+                                        Toast.makeText(context, "MQTT 配置已保存", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            enabled = !foregroundServiceEnabled,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("保存连接配置") }
                     }
                 }
             }
@@ -886,7 +956,7 @@ fun MqttTestScreen(
                 SectionTitle("测试步骤")
                 TimelineCard(
                     items = listOf(
-                        "确认手机、RK2206 和 MQTT Broker 10.199.232.249 处于同一可互通网络。",
+                        "确认手机、RK2206 和 MQTT Broker $mqttHost:$mqttPort 处于同一可互通网络。",
                         "点击“启动前台监听服务”，通知栏出现“智能盲杖设备监听中”。",
                         "按下 RK2206 的 SOS，或触发 IMPACT。",
                         "App 收到 {\"device\":\"rk2206\",\"alarm\":\"SOS/IMPACT\",\"tick\":123456} 后会弹出全屏报警并进入历史记录。可尝试锁屏或切后台后再次触发。",
@@ -1131,7 +1201,7 @@ fun AlarmPopup(
                     Text("持有者：${holderName.ifBlank { "未设置" }}")
                     Text("设备：${alarm.deviceName}")
                     Text("时间：${formatDateTime(alarm.createdAt)}")
-                    Text("坐标：${formatCoordinates(alarm.location)}")
+                    Text("位置：${formatLocationSummary(alarm.location)}")
                     Text("三位监护人同步通知：${contacts.count { it.phone.isNotBlank() }} / 3 已配置")
                     Button(
                         onClick = {
@@ -1289,6 +1359,11 @@ fun guardianBindingText(device: Device, isMockMode: Boolean): String {
     return if (isMockMode) "$base（本地配置，待后端同步）" else "$base（后端同步）"
 }
 
+fun formatLocationSummary(gps: GpsInfo?): String {
+    if (gps?.available != true || gps.lat == null || gps.lng == null) return "等待 GPS 经纬度上报"
+    return gps.address?.takeIf { it.isNotBlank() } ?: formatCoordinates(gps)
+}
+
 fun formatCoordinates(gps: GpsInfo?): String {
     if (gps?.available != true || gps.lat == null || gps.lng == null) return "等待 GPS 经纬度上报"
     return "纬度 ${"%.6f".format(gps.lat)}，经度 ${"%.6f".format(gps.lng)}"
@@ -1302,21 +1377,28 @@ fun formatElapsed(seconds: Int): String {
 
 fun filterPhone(value: String): String = value.filter { ch -> ch.isDigit() || ch == '+' || ch == '-' || ch == ' ' }
 
-fun copyCoordinates(context: Context, coordinates: String) {
+fun copyLocation(context: Context, address: String, coordinates: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    clipboard.setPrimaryClip(ClipData.newPlainText("smart_cane_coordinates", coordinates))
-    Toast.makeText(context, "坐标已复制", Toast.LENGTH_SHORT).show()
+    val text = buildString {
+        if (address.isNotBlank()) appendLine(address)
+        append(coordinates)
+    }
+    clipboard.setPrimaryClip(ClipData.newPlainText("smart_cane_location", text))
+    Toast.makeText(context, "位置已复制", Toast.LENGTH_SHORT).show()
 }
 
-fun openExternalMap(context: Context, device: Device) {
+fun openAmap(context: Context, device: Device) {
     val lat = device.gps.lat ?: return
     val lng = device.gps.lng ?: return
+    val gcj = CoordinateUtils.wgs84ToGcj02(lat, lng)
     val label = Uri.encode(device.deviceName)
-    val uri = Uri.parse("geo:$lat,$lng?q=$lat,$lng($label)")
+    val appUri = Uri.parse("androidamap://viewMap?sourceApplication=SmartCane&poiname=$label&lat=${gcj.lat}&lon=${gcj.lng}&dev=0")
     runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+        context.startActivity(Intent(Intent.ACTION_VIEW, appUri))
     }.onFailure {
-        Toast.makeText(context, "未找到可打开地图的应用", Toast.LENGTH_SHORT).show()
+        val webUri = Uri.parse("https://uri.amap.com/marker?position=${gcj.lng},${gcj.lat}&name=$label&coordinate=gaode&callnative=1")
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, webUri)) }
+            .onFailure { Toast.makeText(context, "未找到可打开的高德地图或浏览器", Toast.LENGTH_SHORT).show() }
     }
 }
 

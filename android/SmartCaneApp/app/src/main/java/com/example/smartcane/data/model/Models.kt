@@ -18,6 +18,7 @@ data class GpsInfo(
     val lat: Double? = null,
     val lng: Double? = null,
     val time: String? = null,
+    val address: String? = null,
     val isMock: Boolean = false
 )
 

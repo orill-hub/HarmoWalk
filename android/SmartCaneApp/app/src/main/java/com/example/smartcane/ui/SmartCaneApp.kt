@@ -23,6 +23,7 @@ import androidx.navigation.navArgument
 import com.example.smartcane.BuildConfig
 import com.example.smartcane.data.api.ApiFactory
 import com.example.smartcane.data.local.AppPreferences
+import com.example.smartcane.data.local.MqttConfig
 import com.example.smartcane.data.model.AlarmEvent
 import com.example.smartcane.data.model.Device
 import com.example.smartcane.data.model.EmergencyContact
@@ -65,6 +66,7 @@ fun SmartCaneApp(
     var mqttMessageCount by remember { mutableStateOf(0) }
     var lastMqttTick by remember { mutableStateOf<Long?>(null) }
     var mqttServiceEnabled by remember { mutableStateOf(false) }
+    var mqttConfig by remember { mutableStateOf(MqttConfig(BuildConfig.MQTT_HOST, BuildConfig.MQTT_PORT, BuildConfig.MQTT_TOPIC)) }
     val lastAlarmTimes = remember { mutableMapOf<String, Long>() }
 
     fun configuredGuardianCount(): Int = contacts.count { it.phone.isNotBlank() }.coerceIn(0, 3)
@@ -121,7 +123,11 @@ fun SmartCaneApp(
     fun startDirectMqttTest() {
         mqttState = "正在启动前台服务监听 MQTT"
         mqttServiceEnabled = true
-        val intent = Intent(context, MqttForegroundService::class.java).setAction(MqttForegroundService.ACTION_START)
+        val intent = Intent(context, MqttForegroundService::class.java)
+            .setAction(MqttForegroundService.ACTION_START)
+            .putExtra(MqttForegroundService.EXTRA_HOST, mqttConfig.host)
+            .putExtra(MqttForegroundService.EXTRA_PORT, mqttConfig.port)
+            .putExtra(MqttForegroundService.EXTRA_TOPIC, mqttConfig.topic)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             context.startForegroundService(intent)
         } else {
@@ -136,8 +142,15 @@ fun SmartCaneApp(
         mqttState = "已请求停止前台服务"
     }
 
+    fun saveMqttConfig(host: String, port: Int, topic: String) {
+        val config = MqttConfig(host.trim(), port, topic.trim())
+        mqttConfig = config
+        scope.launch { preferences.setMqttConfig(config) }
+    }
+
     LaunchedEffect(Unit) {
         clientId = preferences.getOrCreateClientId()
+        mqttConfig = preferences.getMqttConfig(BuildConfig.MQTT_HOST, BuildConfig.MQTT_PORT, BuildConfig.MQTT_TOPIC)
         holderName = preferences.getHolderName().ifBlank { "爷爷" }
         holderPhone = preferences.getHolderPhone().ifBlank { "13600000000" }
         if (preferences.getHolderName().isBlank()) preferences.setHolderName(holderName)
@@ -202,6 +215,7 @@ fun SmartCaneApp(
                                 lat = intent.getDoubleExtra(MqttForegroundService.EXTRA_LAT, 0.0),
                                 lng = intent.getDoubleExtra(MqttForegroundService.EXTRA_LNG, 0.0),
                                 time = intent.getStringExtra(MqttForegroundService.EXTRA_GPS_TIME).orEmpty(),
+                                address = intent.getStringExtra(MqttForegroundService.EXTRA_ADDRESS).orEmpty(),
                                 isMock = false
                             )
                         } else null
@@ -344,15 +358,16 @@ fun SmartCaneApp(
         }
         composable("mqttTest") {
             MqttTestScreen(
-                mqttHost = BuildConfig.MQTT_HOST,
-                mqttPort = BuildConfig.MQTT_PORT,
-                mqttTopic = BuildConfig.MQTT_TOPIC,
+                mqttHost = mqttConfig.host,
+                mqttPort = mqttConfig.port,
+                mqttTopic = mqttConfig.topic,
                 mqttState = mqttState,
                 lastPayload = lastMqttPayload,
                 recentPayloads = mqttPayloads,
                 messageCount = mqttMessageCount,
                 lastTick = lastMqttTick,
                 foregroundServiceEnabled = mqttServiceEnabled,
+                onSaveMqttConfig = { host, port, topic -> saveMqttConfig(host, port, topic) },
                 onConnect = { startDirectMqttTest() },
                 onDisconnect = { stopDirectMqttTest() },
                 onBack = { navController.popBackStack() }

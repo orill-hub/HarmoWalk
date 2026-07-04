@@ -12,7 +12,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "0.8-backend-ready"
+        versionName = "0.12.1-amap-gps"
 
         buildConfigField("String", "API_BASE_URL", "\"http://10.199.232.249:8080/\"")
         buildConfigField("String", "WS_BASE_URL", "\"ws://10.199.232.249:8080/ws/alarms\"")
@@ -21,6 +21,7 @@ android {
         buildConfigField("int", "MQTT_PORT", "1883")
         buildConfigField("String", "MQTT_TOPIC", "\"rk2206/alarm\"")
         buildConfigField("String", "MQTT_DEVICE_ALIAS", "\"rk2206\"")
+        buildConfigField("String", "AMAP_WEB_SERVICE_KEY", "\"YOUR_AMAP_WEB_SERVICE_KEY\"")
     }
 
     buildFeatures {
@@ -64,6 +65,5 @@ dependencies {
     implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
     implementation("com.squareup.moshi:moshi-kotlin:1.15.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    implementation("org.osmdroid:osmdroid-android:6.1.18")
     implementation("org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5")
 }

@@ -106,6 +106,7 @@ class DirectMqttDeviceClient(
                     lat = json.optDouble("lat"),
                     lng = json.optDouble("lng"),
                     time = json.optString("gpsTime", json.optString("locationUpdatedAt", "")),
+                    address = json.optString("address", ""),
                     isMock = false
                 )
             } else null

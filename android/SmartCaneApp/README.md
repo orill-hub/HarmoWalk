@@ -1,72 +1,69 @@
-# SmartCaneApp v0.9 准正式优化版
+# SmartCaneApp v0.11 GPS 优先联调版
 
-这是智能盲杖 Android App 的 v0.9 源码，基于 v0.8 后端联调准备版继续优化。
+这是智能盲杖 Android App 的 v0.11 源码，基于 v0.9 准正式优化版继续收敛。
 
-## 本版主要变化
+## 本版定位
 
-- 设备状态页“绑定监护人”不再固定显示演示数量。
-- 在演示 / 直连 MQTT 模式下，绑定监护人数量会根据本机“三位监护人”页面中已填写手机号的数量即时更新。
-- 在正式后端模式下，绑定监护人数量应显示后端返回的 `familyCount / maxFamilyCount`。
-- 设备状态页新增“绑定数量说明”，避免把本地演示数据误认为真实后端绑定数据。
-- 首页设备卡片和设备详情页同步显示更严谨的绑定数量说明。
-- 监护人信息修改后，返回设备状态页会立即刷新绑定数量。
-- 继续保留 ForegroundService 直连 MQTT 联调能力。
-- 继续支持 SOS / IMPACT 报警、GPS 扩展字段解析、北京时间显示、日志导出。
+- 语音交互功能已暂缓，App 内不包含语音交互设置入口和语音配置页面。
+- 当前阶段重点转向 GPS 经纬度接入、SOS / IMPACT 报警联调、监护人安全看板和设备状态展示。
+- 继续保留前台服务直连 MQTT 联调能力，方便设备端未完成后端链路时进行真机测试。
 
-## 绑定监护人数量规则
+## 本版主要能力
 
-### 演示 / 直连联调模式
+- SOS / IMPACT 报警弹窗、通知、历史记录。
+- LOW / MED 继续只作为盲杖本地障碍提醒，不进入 App。
+- 直连 MQTT 联调：Broker `10.199.232.249:1883`，Topic `rk2206/alarm`。
+- 支持解析报警消息中的 GPS 扩展字段：`gpsValid`、`lat`、`lng`、`gpsTime` / `locationUpdatedAt`。
+- 位置信息统一显示为经纬度：`纬度 xx.xxxxxx，经度 xx.xxxxxx`。
+- 设备状态、设备详情、位置页均保持 GPS 待接入 / 已接入的清晰展示。
+- 绑定监护人数量在演示模式下根据本机已填写手机号数量显示；正式后端模式下应由后端返回 `familyCount / maxFamilyCount`。
+- 所有本地生成时间按北京时间显示到秒。
+- 保留最近 20 条 MQTT 原始消息，避免长时间联调占用过多内存。
 
-App 暂时没有真实后端绑定关系，所以显示：
+## GPS 推荐设备上报格式
 
-```text
-本地配置 0~3 / 3（待后端同步）
-```
-
-数量来自“三位监护人”页面中已经填写手机号的监护人数量。
-
-### 正式后端模式
-
-后端应返回：
+最小格式：
 
 ```json
 {
-  "familyCount": 2,
-  "maxFamilyCount": 3
+  "device": "rk2206",
+  "alarm": "SOS",
+  "tick": 123456,
+  "gpsValid": true,
+  "lat": 23.128831,
+  "lng": 113.264349
 }
 ```
 
-App 显示：
+推荐扩展：
 
-```text
-2 / 3（后端同步）
+```json
+{
+  "device": "rk2206",
+  "alarm": "IMPACT",
+  "tick": 123456,
+  "gpsValid": true,
+  "lat": 23.128831,
+  "lng": 113.264349,
+  "gpsTime": "2026-06-27 19:40:00"
+}
 ```
 
-后端必须强制限制最多 3 位监护人，App 只负责展示和前端提示。
+说明：
 
-## 当前 MQTT 测试配置
-
-- Broker: 10.199.232.249
-- Port: 1883
-- Topic: rk2206/alarm
-- Username/Password: 空
-
-## 正式报警类型
-
-只处理：
-
-- SOS
-- IMPACT
-
-LOW / MED 不进入 App 报警历史，不弹窗，不通知。
+- `tick` 仍然只是设备运行计数，不是真实时间。
+- 报警正式时间 `createdAt` 应由后端收到 MQTT 时生成。
+- `gpsValid=false` 时，App 应显示“等待 GPS 经纬度上报”，不要显示错误坐标。
+- 坐标建议按 GPS 模块原始 WGS84 输出，后续如果接入国内地图导航，再由后端或 App 统一处理坐标转换问题。
 
 ## 使用方式
 
-1. 解压源码包到纯英文路径，例如 `C:\AndroidProjects\SmartCaneApp_v09\SmartCaneApp`。
-2. 使用 Android Studio 打开包含 `settings.gradle.kts` 的 `SmartCaneApp` 文件夹。
+1. 解压源码包到纯英文路径，例如：`C:\AndroidProjects\SmartCaneApp_v011\SmartCaneApp`。
+2. 使用 Android Studio 打开包含 `settings.gradle.kts` 的文件夹。
 3. 等待 Gradle Sync。
-4. 连接真机或模拟器运行。
+4. 连接 Android 真机或模拟器运行。
 5. 进入“设备同步测试”，启动前台监听服务。
+6. 触发 RK2206 的 SOS / IMPACT，观察报警和 GPS 字段解析结果。
 
 ## 注意
 
@@ -75,3 +72,20 @@ LOW / MED 不进入 App 报警历史，不弹窗，不通知。
 ```text
 RK2206 -> MQTT -> 后端 -> WebSocket / 系统推送 -> App
 ```
+
+语音交互功能已从本版移除，后续需要时可重新作为独立模块规划。
+
+
+## v0.12 GPS + 高德地图优化
+
+本版重点：
+
+- 语音交互功能已移除，项目阶段重新聚焦 SOS / IMPACT + GPS。
+- 位置页升级为“具体位置 + 经纬度 + 高德地图预览”。
+- 支持 MQTT / 后端消息中的 `address` 字段。
+- 支持 App 端高德逆地理编码兜底，需要在 `app/build.gradle.kts` 中配置 `AMAP_WEB_SERVICE_KEY`。
+- 地图预览使用高德 URI / WebView 方式，便于当前联调阶段快速在国内显示地图。
+- 外部地图按钮优先打开高德地图 App，失败时回退到高德网页。
+
+注意：ATGM336H 原始 GPS 坐标按 WGS84 处理；展示到高德地图前 App 会转换到 GCJ-02。
+正式产品建议由后端统一做逆地理编码并返回 `address`，App 直接显示。

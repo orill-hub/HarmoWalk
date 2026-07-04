@@ -1,6 +1,6 @@
 # 后端最小接口与正式链路建议
 
-当前 App v0.7 是设备联调版，支持前台服务直连 MQTT。正式版不建议 App 长期直连 MQTT，而应采用：
+当前 App v0.11 是 GPS 优先联调版，支持前台服务直连 MQTT。正式版不建议 App 长期直连 MQTT，而应采用：
 
 ```text
 RK2206 -> MQTT Broker -> 后端 -> WebSocket / 系统推送 -> App
@@ -22,9 +22,9 @@ RK2206 -> MQTT Broker -> 后端 -> WebSocket / 系统推送 -> App
 - `createdAt` 由后端收到 MQTT 时生成。
 - LOW / MED 属于本地障碍提醒，不进入正式报警流。
 
-## GPS 字段预留
+## GPS 字段要求
 
-后续 GPS 稳定后，建议最小字段：
+GPS 接入后，建议最小字段：
 
 ```json
 {
