@@ -1,5 +1,24 @@
 # HarmoWalk — 开发日志
 
+## 2026-07-06 — Android + HarmonyOS App 线归档
+
+### 分支
+- `codex/harmony-app-port`
+
+### 变更内容
+- 继承 `codex/android-app-device-test` 的 Android 设备测试应用。
+- 新增 `harmony/SmartCaneHarmony` HarmonyOS/DevEco 工程。
+- 增加 HarmonyOS 应用入口、权限配置、首页状态展示和基础 UI。
+- 保留 Android App 的设备状态、报警、MQTT 测试、地图降级和后端 API 对接能力。
+
+### 测试状态
+- 该线已完成测试确认，可以作为 App 侧最新综合版本保留。
+
+### 清理
+- 删除 `TODO.md`，后续进度只记录到 `DEVLOG.md`。
+
+---
+
 ## 2026-05-21 — v0.6 跌倒检测 + 人体感应 + 实时显示
 
 ### 变更内容
