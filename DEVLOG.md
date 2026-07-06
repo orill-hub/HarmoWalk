@@ -1,5 +1,25 @@
 # HarmoWalk — 开发日志
 
+## 2026-07-06 — Android App 设备测试线归档
+
+### 分支
+- `codex/android-app-device-test`
+
+### 变更内容
+- 新增 `android/SmartCaneApp` Android 设备测试应用。
+- 增加设备状态、报警记录、MQTT 测试、WebSocket 报警、后台 API 对接相关页面和数据层。
+- 接入 AMap 坐标转换/逆地理编码辅助逻辑。
+- 补充 Android 构建脚本、Gradle wrapper 和后端最小 API 文档。
+- 更新到 v0.12.1，加入地图降级显示，并移除 mock GPS 提示。
+
+### 测试状态
+- 该线已完成测试确认，可以作为 Android App 设备测试版本保留。
+
+### 清理
+- 删除 `TODO.md`，后续进度只记录到 `DEVLOG.md`。
+
+---
+
 ## 2026-05-21 — v0.6 跌倒检测 + 人体感应 + 实时显示
 
 ### 变更内容
