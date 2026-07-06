@@ -1,3 +1,16 @@
+# HarmoWalk — Legacy Claude Baseline
+
+> 注意：当前 `master` 分支是早期 Claude 开发留下的旧基线，仅用于历史归档和对照，不再作为当前主开发线。
+>
+> 当前主要有效分支：
+> - `codex/harmony-app-port`：App 侧最新综合线，包含 Android App 与 HarmonyOS port。
+> - `codex/android-app-device-test`：Android App 设备测试线。
+> - `codex/wifi-mqtt-next`：RK2206 WiFi/MQTT 固件阶段性基线。
+>
+> 旧 `master` 已另存为 `legacy/claude-master`。后续确认新的主线后，应把 GitHub default branch 切换到新的 `main` 或指定分支，再决定是否保留/删除旧 `master`。
+
+---
+
 # HarmoWalk — 智能拐杖
 
 基于 OpenHarmony 轻量系统的智能拐杖，参赛软通动力嵌入式大赛（软通赛道/自主选题）。
