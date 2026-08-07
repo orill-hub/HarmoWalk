@@ -21,33 +21,29 @@ object NotificationHelper {
     const val MQTT_SERVICE_NOTIFICATION_ID = 2206
 
     fun ensureChannel(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "智能盲杖报警",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "SOS 和 IMPACT 紧急报警提醒"
-                enableVibration(true)
-            }
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.createNotificationChannel(channel)
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "智能盲杖报警",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "SOS 和 IMPACT 紧急报警提醒"
+            enableVibration(true)
         }
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.createNotificationChannel(channel)
     }
 
     fun ensureMqttServiceChannel(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                MQTT_SERVICE_CHANNEL_ID,
-                "设备联调监听",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "设备联调阶段保持 MQTT 前台监听"
-                enableVibration(false)
-            }
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.createNotificationChannel(channel)
+        val channel = NotificationChannel(
+            MQTT_SERVICE_CHANNEL_ID,
+            "设备联调监听",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "设备联调阶段保持 MQTT 前台监听"
+            enableVibration(false)
         }
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.createNotificationChannel(channel)
     }
 
     fun buildMqttServiceNotification(context: Context, state: String): android.app.Notification {

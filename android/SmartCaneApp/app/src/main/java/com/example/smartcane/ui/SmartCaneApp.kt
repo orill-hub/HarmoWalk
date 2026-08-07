@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -69,7 +70,7 @@ fun SmartCaneApp(
     var mqttState by remember { mutableStateOf("未连接") }
     var lastMqttPayload by remember { mutableStateOf("暂无") }
     var mqttPayloads by remember { mutableStateOf<List<String>>(emptyList()) }
-    var mqttMessageCount by remember { mutableStateOf(0) }
+    var mqttMessageCount by remember { mutableIntStateOf(0) }
     var lastMqttTick by remember { mutableStateOf<Long?>(null) }
     var mqttServiceEnabled by remember { mutableStateOf(false) }
     var mqttConfig by remember { mutableStateOf(MqttConfig(BuildConfig.MQTT_HOST, BuildConfig.MQTT_PORT, BuildConfig.MQTT_TOPIC)) }
@@ -137,11 +138,7 @@ fun SmartCaneApp(
             .putExtra(MqttForegroundService.EXTRA_HOST, mqttConfig.host)
             .putExtra(MqttForegroundService.EXTRA_PORT, mqttConfig.port)
             .putExtra(MqttForegroundService.EXTRA_TOPIC, mqttConfig.topic)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.startForegroundService(intent)
-        } else {
-            context.startService(intent)
-        }
+        context.startForegroundService(intent)
     }
 
     fun stopDirectMqttTest() {

@@ -10,6 +10,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.annotation.SuppressLint
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -832,6 +833,7 @@ fun BuiltInLocationMap(device: Device, address: String) {
     }
 }
 
+@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun AmapWebMapView(device: Device) {
     val lat = device.gps.lat ?: return
