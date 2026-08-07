@@ -207,7 +207,7 @@ static bool mqtt_publish(const char *topic, const char *payload)
         return false;
     }
 
-    message.qos = QOS0;
+    message.qos = QOS1;
     message.retained = 0;
     message.payload = (void *)payload;
     message.payloadlen = strlen(payload);
@@ -292,6 +292,8 @@ static void network_task(void *arg)
     char ssid[32] = CANE_WIFI_SSID;
     char password[64] = CANE_WIFI_PASS;
     AlarmLevel last_alarm = ALARM_NONE;
+    uint32_t alarm_publish_cooldown = 0;
+#define ALARM_PUBLISH_INTERVAL 5   /* 5 * 100ms = 500ms */
 
     FlashInit();
     VendorSet(VENDOR_ID_WIFI_MODE, (unsigned char *)"STA", 3);
@@ -337,14 +339,21 @@ static void network_task(void *arg)
             }
 
             AlarmLevel current_alarm = alarm_get_level();
-            if (current_alarm != last_alarm &&
-                (current_alarm == ALARM_IMPACT || current_alarm == ALARM_SOS)) {
-                publish_alarm(current_alarm);
-                if (g_network_status.mqtt_connected) {
+            bool is_critical = (current_alarm == ALARM_IMPACT || current_alarm == ALARM_SOS);
+
+            if (alarm_publish_cooldown > 0) {
+                alarm_publish_cooldown--;
+            }
+
+            if (is_critical) {
+                if (current_alarm != last_alarm || alarm_publish_cooldown == 0) {
+                    publish_alarm(current_alarm);
                     last_alarm = current_alarm;
+                    alarm_publish_cooldown = ALARM_PUBLISH_INTERVAL;
                 }
-            } else if (current_alarm != ALARM_IMPACT && current_alarm != ALARM_SOS) {
+            } else {
                 last_alarm = ALARM_NONE;
+                alarm_publish_cooldown = 0;
             }
         }
 

@@ -36,7 +36,7 @@
 #define OBJ_VIB_ON_TICKS            5U
 #define BODY_BEEP_ON_TICKS          5U
 #define FIND_CANE_TICKS             25U
-#define OBSTACLE_VOICE_COOLDOWN     250U    /* 5s */
+#define OBSTACLE_VOICE_COOLDOWN     75U     /* 1.5s */
 #define EMERGENCY_INTRO_DELAY_TICKS 25U     /* 0.5s */
 #define EMERGENCY_REPEAT_TICKS      300U    /* 6s */
 
@@ -387,9 +387,12 @@ static void handle_ultrasonic_feedback(bool body_active, uint32_t tick)
     }
 
     bool new_obstacle = g_last_obstacle_source == OBSTACLE_NONE;
+    bool source_changed = (selected.source != g_last_obstacle_source &&
+                           g_last_obstacle_source != OBSTACLE_NONE &&
+                           selected.source != OBSTACLE_NONE);
     bool changed_to_person = body_active && !g_last_obstacle_was_person;
     bool risk_increased = selected.level > g_last_obstacle_level;
-    if (new_obstacle || changed_to_person || risk_increased || g_obstacle_voice_cooldown == 0) {
+    if (new_obstacle || source_changed || changed_to_person || risk_increased || g_obstacle_voice_cooldown == 0) {
         su03t_play_prompt(body_active ? SU03T_PROMPT_PERSON : obstacle_prompt(selected.source));
         g_obstacle_voice_cooldown = OBSTACLE_VOICE_COOLDOWN;
     }
