@@ -28,7 +28,6 @@
 /* PWM 通道号 */
 #define RGB_R_PORT  EPWMDEV_PWM1_M1
 #define RGB_G_PORT  EPWMDEV_PWM7_M1
-#define RGB_B_PORT  EPWMDEV_PWM0_M1
 
 /* PWM 频率 */
 #define RGB_PWM_FREQ  1000
@@ -43,7 +42,6 @@ void rgb_led_init(void)
 {
     IoTPwmInit(RGB_R_PORT);
     IoTPwmInit(RGB_G_PORT);
-    IoTPwmInit(RGB_B_PORT);
 
     /* 初始状态为关 */
     rgb_led_night_off();
@@ -69,13 +67,8 @@ void rgb_led_set_color(uint8_t r, uint8_t g, uint8_t b)
         IoTPwmStop(RGB_G_PORT);
     }
 
-    if (b > 0) {
-        IoTPwmStart(RGB_B_PORT, b, RGB_PWM_FREQ);
-    } else {
-        IoTPwmStop(RGB_B_PORT);
-    }
-
-    g_led_on = (r > 0 || g > 0 || b > 0);
+    (void)b;
+    g_led_on = (r > 0 || g > 0);
 }
 
 /***************************************************************
@@ -97,7 +90,6 @@ void rgb_led_night_off(void)
 {
     IoTPwmStop(RGB_R_PORT);
     IoTPwmStop(RGB_G_PORT);
-    IoTPwmStop(RGB_B_PORT);
     g_led_on = false;
     printf("[RGB] Night light OFF\n");
 }

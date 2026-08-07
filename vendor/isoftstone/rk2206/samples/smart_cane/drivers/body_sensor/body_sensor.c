@@ -13,12 +13,14 @@
 #include "iot_gpio.h"
 
 #define BODY_SENSOR_GPIO    GPIO0_PA3
-#define DEBOUNCE_TICKS      150     // 防抖：150 × 20ms = 3 秒
+#define DEBOUNCE_TICKS      50      // 防抖：50 × 20ms = 1 秒
+#define ACTIVE_HOLD_TICKS   50      // 短检测脉冲锁存 1 秒
 
 static body_callback_t g_body_callback = NULL;
 static volatile bool g_irq_pending = false;
 static uint32_t g_detect_count = 0;
 static uint32_t g_debounce_timer = 0;
+static uint32_t g_active_hold_timer = 0;
 
 /* 中断服务函数 */
 static void body_isr_func(void *arg)
@@ -58,16 +60,22 @@ void body_sensor_set_callback(body_callback_t cb)
  */
 bool body_sensor_check(void)
 {
-    /* 防抖计时器递减 */
+    if (g_active_hold_timer > 0) {
+        g_active_hold_timer--;
+    }
+
     if (g_debounce_timer > 0) {
         g_debounce_timer--;
-        /* 防抖期间屏蔽中断标志，避免重复触发 */
-        g_irq_pending = false;
-        return false;
     }
 
     if (g_irq_pending) {
         g_irq_pending = false;
+        g_active_hold_timer = ACTIVE_HOLD_TICKS;
+
+        if (g_debounce_timer > 0) {
+            return false;
+        }
+
         g_detect_count++;
         g_debounce_timer = DEBOUNCE_TICKS;
 
@@ -83,7 +91,7 @@ bool body_sensor_is_active(void)
 {
     IotGpioValue val = IOT_GPIO_VALUE0;
     IoTGpioGetInputVal(BODY_SENSOR_GPIO, &val);
-    return val == IOT_GPIO_VALUE1;
+    return val == IOT_GPIO_VALUE1 || g_active_hold_timer > 0;
 }
 
 uint32_t body_sensor_get_count(void)

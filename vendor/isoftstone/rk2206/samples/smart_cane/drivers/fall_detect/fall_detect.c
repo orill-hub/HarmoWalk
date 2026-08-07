@@ -1,18 +1,8 @@
 /*
  * Copyright (c) 2026 SmartCane Team
  *
- * 跌倒检测实现
- *
- * 状态机：
- *   IDLE → FREE_FALL → IMPACT → TILT_CHECK → PRE_ALARM → ALARMED
- *                      ↑           ↓             ↓
- *                      +--- timeout ---+    cancel if upright
- *
- * 阈值说明（可调）：
- *   FREE_FALL  < 0.35g     — 失重（自由落体）
- *   IMPACT     > 3.0g      — 撞击（加速度突增）
- *   TILT       > 45°       — 倾斜（姿态变化）
- *   CONFIRM_MS = 2000ms    — 2 秒确认窗口
+ * Fall detection based on final cane posture. Free fall and impact events
+ * accelerate confirmation, but neither event can trigger an alarm alone.
  */
 
 #include "fall_detect.h"
@@ -22,18 +12,34 @@
 
 #include <math.h>
 
-/* ---------- 可调阈值 ---------- */
-#define FREE_FALL_G         0.35f   // 自由落体阈值 (g)
-#define IMPACT_G            3.0f    // 撞击阈值 (g)   (±4g 量程可测到)
-#define TILT_ANGLE          45.0f   // 倾斜角度阈值 (°)
-#define CANCEL_ANGLE        30.0f   // 取消报警角度 (°)
-#define CONFIRM_TICKS       100     // 2 秒确认窗口 (20ms × 100)
-#define FREE_FALL_TIMEOUT   20      // 自由落体超时 (20 ticks = 0.4s)
+#include "los_task.h"
 
-/* ---------- 加速度灵敏度 (±4g → 8192 LSB/g) ---------- */
-#define ACCEL_SCALE         8192.0f
+#define MAG_FILTER_ALPHA            0.30f
+#define GRAVITY_FILTER_ALPHA        0.35f
 
-/* ---------- 状态机 ---------- */
+#define FREE_FALL_G                 0.55f
+#define FREE_FALL_CONFIRM_MS        60U
+#define FREE_FALL_IMPACT_G          1.25f
+#define DIRECT_IMPACT_G             1.80f
+#define FREE_FALL_WAIT_MS           1000U
+#define IMPACT_SETTLE_MS            200U
+#define EVENT_WINDOW_MS             3000U
+
+#define STABLE_MIN_G                0.55f
+#define STABLE_MAX_G                1.35f
+#define EVENT_TILT_DEG              45.0f
+#define EVENT_CONFIRM_MS            1500U
+#define FALLBACK_TILT_DEG           60.0f
+#define FALLBACK_CONFIRM_MS         1500U
+#define UPRIGHT_DEG                 30.0f
+#define UPRIGHT_CANCEL_MS           500U
+#define CONTINUITY_GRACE_MS         500U
+#define REARM_UPRIGHT_MS            800U
+#define MAX_ELAPSED_MS              250U
+#define INVALID_SAMPLE_GRACE_MS     500U
+#define MAX_PLAUSIBLE_MAG_G         6.50f
+#define DIAG_INTERVAL_SAMPLES       50U
+
 typedef enum {
     ST_IDLE,
     ST_FREE_FALL,
@@ -43,186 +49,390 @@ typedef enum {
     ST_ALARMED,
 } FallState;
 
-static const char *FALL_STATE_NAMES[] = {
-    "IDLE", "FREE_FALL", "IMPACT", "TILT_CHECK", "PRE_ALARM", "ALARMED",
-};
-
 typedef struct {
-    FallState   state;
-    int         timer;          // 当前状态计时
-    float       accelMag;       // 当前加速度模值 (g) — 滤波后（用于 FREE_FALL 判定）
-    float       accelMagRaw;    // 当前加速度模值 (g) — 原始值（用于 IMPACT 判定）
-    float       pitch, roll;    // 当前姿态角
-    short       rawAccel[3];    // 最新的加速度原始值
-    int         rawState;       // 当前状态编号 (用于外部显示)
+    FallState state;
+    float accelMag;
+    float accelMagRaw;
+    float pitch;
+    float roll;
+    float postureDelta;
+    short rawAccel[3];
+    int rawState;
+    uint32_t stateElapsedMs;
+    uint32_t freeFallMs;
+    uint32_t eventTiltMs;
+    uint32_t fallbackTiltMs;
+    uint32_t eventGapMs;
+    uint32_t fallbackGapMs;
+    uint32_t uprightMs;
 } FallCtx;
 
-static FallCtx g_fall = {
-    .state  = ST_IDLE,
-    .timer  = 0,
-};
+static FallCtx g_fall = {.state = ST_IDLE};
+static bool g_mpu_initialized = false;
+static bool g_sensor_ready = false;
+static bool g_posture_reference_ready = false;
+static float g_upright_unit[3] = {0.0f, 0.0f, 1.0f};
+static float g_gravity_unit[3] = {0.0f, 0.0f, 1.0f};
+static float g_mag_filtered = 1.0f;
+static uint32_t g_last_tick = 0;
+static uint32_t g_zero_sample_count = 0;
+static uint32_t g_invalid_sample_ms = 0;
+static uint32_t g_diag_sample_count = 0;
+static bool g_rearm_required = false;
+static uint32_t g_rearm_upright_ms = 0;
 
-/* ---------- 工具函数 ---------- */
-
-/* 一阶低通滤波系数 */
-#define LP_ALPHA    0.3f        // 新读数权重
-static float g_mag_filtered = 1.0f; // 滤波后的模值
-
-/* 读取加速度并计算模值，同时保存滤波后和原始两个值 */
-static void read_magnitude(void)
+static float clamp_unit(float value)
 {
-    mpu6050_read_accel(g_fall.rawAccel);
-
-    float ax = (float)g_fall.rawAccel[0] / ACCEL_SCALE;
-    float ay = (float)g_fall.rawAccel[1] / ACCEL_SCALE;
-    float az = (float)g_fall.rawAccel[2] / ACCEL_SCALE;
-
-    float raw = sqrtf(ax * ax + ay * ay + az * az);
-
-    /* 一阶低通：g_filtered = α * raw + (1-α) * g_filtered */
-    g_mag_filtered = LP_ALPHA * raw + (1.0f - LP_ALPHA) * g_mag_filtered;
-
-    g_fall.accelMag    = g_mag_filtered;   // 滤波值 → FREE_FALL 判定
-    g_fall.accelMagRaw = raw;              // 原始值 → IMPACT 判定
+    if (value > 1.0f) {
+        return 1.0f;
+    }
+    if (value < -1.0f) {
+        return -1.0f;
+    }
+    return value;
 }
 
-/* 读取姿态角 */
-static void read_angles(void)
+static uint32_t elapsed_ms(void)
 {
-    mpu6050_get_angles(&g_fall.pitch, &g_fall.roll);
+    uint32_t now = LOS_TickCountGet();
+    uint32_t elapsed = LOS_Tick2MS((UINT32)(now - g_last_tick));
+    g_last_tick = now;
+    return elapsed > MAX_ELAPSED_MS ? MAX_ELAPSED_MS : elapsed;
 }
 
-/* ---------- 状态机处理 ---------- */
-
-static void process_idle(void)
+static void decay_time(uint32_t *value, uint32_t elapsed)
 {
-    g_fall.timer = 0;
+    *value = *value > elapsed ? *value - elapsed : 0U;
+}
 
-    if (g_fall.accelMag < FREE_FALL_G) {
-        g_fall.state = ST_ALARMED;
-        CANE_LOGI("Fall", "TEST IMPACT: FREE_FALL (mag=%.2fg)", g_fall.accelMag);
-        if (alarm_get_level() != ALARM_SOS) {
-            alarm_set_level(ALARM_IMPACT);
+static void clear_event_candidate(void)
+{
+    g_fall.state = ST_IDLE;
+    g_fall.stateElapsedMs = 0;
+    g_fall.freeFallMs = 0;
+    g_fall.eventTiltMs = 0;
+    g_fall.eventGapMs = 0;
+    g_fall.uprightMs = 0;
+}
+
+static void reset_all_candidates(void)
+{
+    clear_event_candidate();
+    g_fall.fallbackTiltMs = 0;
+    g_fall.fallbackGapMs = 0;
+}
+
+static void confirm_fall(const char *reason)
+{
+    g_fall.state = ST_ALARMED;
+    g_fall.stateElapsedMs = 0;
+    g_fall.freeFallMs = 0;
+    g_fall.eventTiltMs = 0;
+    g_fall.fallbackTiltMs = 0;
+    g_fall.uprightMs = 0;
+    CANE_LOGI("Fall", "FALL CONFIRMED path=%s delta=%.1f mag=%.2f",
+        reason, g_fall.postureDelta, g_fall.accelMagRaw);
+    if (alarm_get_level() != ALARM_SOS) {
+        alarm_set_level(ALARM_IMPACT);
+    }
+}
+
+static bool read_sample(void)
+{
+    if (!mpu6050_read_accel(g_fall.rawAccel)) {
+        return false;
+    }
+    if (g_fall.rawAccel[0] == 0 && g_fall.rawAccel[1] == 0 &&
+        g_fall.rawAccel[2] == 0) {
+        if ((g_zero_sample_count++ % 50U) == 0U) {
+            CANE_LOGE("Fall", "all-zero acceleration sample rejected");
         }
-    } else if (g_fall.accelMagRaw > IMPACT_G) {
-        g_fall.state = ST_IMPACT;
-        g_fall.timer = 0;
-        CANE_LOGI("Fall", "IMPACT direct (rawMag=%.2fg)", g_fall.accelMagRaw);
+        return false;
     }
+
+    float accel_scale = mpu6050_get_accel_scale();
+    float ax = (float)g_fall.rawAccel[0] / accel_scale;
+    float ay = (float)g_fall.rawAccel[1] / accel_scale;
+    float az = (float)g_fall.rawAccel[2] / accel_scale;
+    float raw_mag = sqrtf(ax * ax + ay * ay + az * az);
+    if (!isfinite(raw_mag) || raw_mag > MAX_PLAUSIBLE_MAG_G) {
+        CANE_LOGE("Fall", "invalid acceleration raw=%d,%d,%d mag=%.2f",
+            g_fall.rawAccel[0], g_fall.rawAccel[1], g_fall.rawAccel[2], raw_mag);
+        return false;
+    }
+
+    g_fall.pitch = atan2f(-ax, sqrtf(ay * ay + az * az)) * 180.0f / 3.14159f;
+    g_fall.roll = atan2f(ay, az) * 180.0f / 3.14159f;
+    g_fall.accelMagRaw = raw_mag;
+    g_mag_filtered = MAG_FILTER_ALPHA * raw_mag +
+        (1.0f - MAG_FILTER_ALPHA) * g_mag_filtered;
+    g_fall.accelMag = g_mag_filtered;
+
+    if (raw_mag >= STABLE_MIN_G && raw_mag <= STABLE_MAX_G) {
+        float unit_x = ax / raw_mag;
+        float unit_y = ay / raw_mag;
+        float unit_z = az / raw_mag;
+        g_gravity_unit[0] = GRAVITY_FILTER_ALPHA * unit_x +
+            (1.0f - GRAVITY_FILTER_ALPHA) * g_gravity_unit[0];
+        g_gravity_unit[1] = GRAVITY_FILTER_ALPHA * unit_y +
+            (1.0f - GRAVITY_FILTER_ALPHA) * g_gravity_unit[1];
+        g_gravity_unit[2] = GRAVITY_FILTER_ALPHA * unit_z +
+            (1.0f - GRAVITY_FILTER_ALPHA) * g_gravity_unit[2];
+
+        float filtered_mag = sqrtf(g_gravity_unit[0] * g_gravity_unit[0] +
+            g_gravity_unit[1] * g_gravity_unit[1] +
+            g_gravity_unit[2] * g_gravity_unit[2]);
+        if (filtered_mag > 0.01f) {
+            g_gravity_unit[0] /= filtered_mag;
+            g_gravity_unit[1] /= filtered_mag;
+            g_gravity_unit[2] /= filtered_mag;
+        }
+        float dot = g_gravity_unit[0] * g_upright_unit[0] +
+            g_gravity_unit[1] * g_upright_unit[1] +
+            g_gravity_unit[2] * g_upright_unit[2];
+        g_fall.postureDelta = acosf(clamp_unit(dot)) * 180.0f / 3.14159f;
+    }
+
+    if ((++g_diag_sample_count % DIAG_INTERVAL_SAMPLES) == 0U) {
+        CANE_LOGI("FallDiag",
+            "raw=%d,%d,%d mag=%.2f delta=%.1f event=%ums fallback=%ums state=%d",
+            g_fall.rawAccel[0], g_fall.rawAccel[1], g_fall.rawAccel[2],
+            g_fall.accelMagRaw, g_fall.postureDelta,
+            (unsigned)g_fall.eventTiltMs, (unsigned)g_fall.fallbackTiltMs,
+            (int)g_fall.state);
+    }
+    return true;
 }
 
-static void process_free_fall(void)
+static bool stable_gravity(void)
 {
-    if (g_fall.accelMagRaw > IMPACT_G) {
-        /* 自由落体后检测到撞击（用原始值，快速响应） */
-        g_fall.state = ST_IMPACT;
-        g_fall.timer = 0;
-        CANE_LOGI("Fall", "IMPACT (rawMag=%.2fg)", g_fall.accelMagRaw);
-        return;
-    }
-
-    /* 原始值回到正常范围 → 大概率是误触发，提前退出 */
-    if (g_fall.accelMagRaw > 0.5f) {
-        g_fall.state = ST_IDLE;
-        g_fall.timer = 0;
-        CANE_LOGI("Fall", "FREE_FALL false (rawMag=%.2fg), back to IDLE", g_fall.accelMagRaw);
-        return;
-    }
-
-    /* 超时 — 可能只是扔了一下拐杖 */
-    g_fall.timer++;
-    if (g_fall.timer > FREE_FALL_TIMEOUT) {
-        g_fall.state = ST_IDLE;
-        CANE_LOGI("Fall", "FREE_FALL timeout, back to IDLE");
-    }
+    return g_fall.accelMagRaw >= STABLE_MIN_G &&
+        g_fall.accelMagRaw <= STABLE_MAX_G;
 }
 
-static void process_impact(void)
+static void process_fallback(uint32_t elapsed)
 {
-    /* 撞击后等几拍让加速度计稳定 */
-    g_fall.timer++;
-    if (g_fall.timer < 10) {  // ~200ms
-        return;
+    bool stable = stable_gravity();
+
+    if (stable && g_fall.postureDelta >= FALLBACK_TILT_DEG) {
+        if (g_fall.fallbackTiltMs == 0U) {
+            CANE_LOGI("Fall", "DOWN posture candidate delta=%.1f", g_fall.postureDelta);
+        }
+        g_fall.fallbackGapMs = 0;
+        g_fall.fallbackTiltMs += elapsed;
+    } else if (g_fall.fallbackTiltMs > 0U) {
+        g_fall.fallbackGapMs += elapsed;
+        if (g_fall.fallbackGapMs > CONTINUITY_GRACE_MS) {
+            CANE_LOGI("Fall", "DOWN posture continuity lost after %ums gap",
+                (unsigned)g_fall.fallbackGapMs);
+            g_fall.fallbackTiltMs = 0;
+            g_fall.fallbackGapMs = 0;
+        }
     }
 
-    /* 检查倾斜角度 */
-    read_angles();
-    float tilt = fmaxf(fabsf(g_fall.pitch), fabsf(g_fall.roll));
-
-    if (tilt > TILT_ANGLE) {
-        g_fall.state = ST_PRE_ALARM;
-        g_fall.timer = 0;
-        CANE_LOGI("Fall", "TILT confirmed (pitch=%.1f roll=%.1f) → PRE_ALARM",
-            g_fall.pitch, g_fall.roll);
+    if (stable && g_fall.postureDelta <= UPRIGHT_DEG) {
+        g_fall.uprightMs += elapsed;
+        if (g_fall.uprightMs >= UPRIGHT_CANCEL_MS) {
+            if (g_fall.state != ST_IDLE || g_fall.fallbackTiltMs > 0U) {
+                CANE_LOGI("Fall", "candidate cancelled after %ums upright",
+                    (unsigned)g_fall.uprightMs);
+            }
+            clear_event_candidate();
+            g_fall.fallbackTiltMs = 0;
+            g_fall.fallbackGapMs = 0;
+        }
     } else {
-        /* 撞击后姿态正常 — 不是跌倒 */
-        g_fall.state = ST_IDLE;
-        CANE_LOGI("Fall", "Impact but upright (tilt=%.1f), back to IDLE", tilt);
+        decay_time(&g_fall.uprightMs, elapsed);
+    }
+
+    if (g_fall.fallbackTiltMs >= FALLBACK_CONFIRM_MS) {
+        confirm_fall("DOWN_1.5S");
     }
 }
 
-static void process_pre_alarm(void)
+static void process_idle(uint32_t elapsed)
 {
-    /* 每秒检查一次姿态 */
-    if (g_fall.timer % 25 == 0) {
-        read_angles();
-        float tilt = fmaxf(fabsf(g_fall.pitch), fabsf(g_fall.roll));
+    if (g_fall.accelMagRaw < FREE_FALL_G) {
+        g_fall.freeFallMs += elapsed;
+        if (g_fall.freeFallMs >= FREE_FALL_CONFIRM_MS) {
+            g_fall.state = ST_FREE_FALL;
+            g_fall.stateElapsedMs = 0;
+            g_fall.freeFallMs = 0;
+            CANE_LOGI("Fall", "FREE_FALL confirmed mag=%.2f", g_fall.accelMagRaw);
+        }
+        return;
+    }
+    decay_time(&g_fall.freeFallMs, elapsed);
 
-        if (tilt < CANCEL_ANGLE) {
-            /* 用户重新站起来了 → 取消报警 */
-            g_fall.state = ST_IDLE;
-            g_fall.timer = 0;
-            CANE_LOGI("Fall", "User recovered, alarm cancelled");
-            return;
+    if (g_fall.accelMagRaw > DIRECT_IMPACT_G) {
+        g_fall.state = ST_IMPACT;
+        g_fall.stateElapsedMs = 0;
+        g_fall.eventTiltMs = 0;
+        CANE_LOGI("Fall", "IMPACT direct candidate mag=%.2f", g_fall.accelMagRaw);
+    }
+}
+
+static void process_free_fall(uint32_t elapsed)
+{
+    g_fall.stateElapsedMs += elapsed;
+    if (g_fall.accelMagRaw > FREE_FALL_IMPACT_G) {
+        g_fall.state = ST_IMPACT;
+        g_fall.stateElapsedMs = 0;
+        g_fall.eventTiltMs = 0;
+        CANE_LOGI("Fall", "IMPACT after free fall mag=%.2f", g_fall.accelMagRaw);
+        return;
+    }
+    if (g_fall.stateElapsedMs >= FREE_FALL_WAIT_MS) {
+        CANE_LOGI("Fall", "FREE_FALL event expired; down-posture fallback remains active");
+        clear_event_candidate();
+    }
+}
+
+static void process_impact(uint32_t elapsed)
+{
+    g_fall.stateElapsedMs += elapsed;
+    if (g_fall.stateElapsedMs >= IMPACT_SETTLE_MS) {
+        g_fall.state = ST_PRE_ALARM;
+        g_fall.stateElapsedMs = 0;
+        g_fall.eventTiltMs = 0;
+        CANE_LOGI("Fall", "impact settled; observing posture for 3s");
+    }
+}
+
+static void process_pre_alarm(uint32_t elapsed)
+{
+    g_fall.stateElapsedMs += elapsed;
+    if (stable_gravity() && g_fall.postureDelta >= EVENT_TILT_DEG) {
+        g_fall.eventGapMs = 0;
+        g_fall.eventTiltMs += elapsed;
+    } else if (g_fall.eventTiltMs > 0U) {
+        g_fall.eventGapMs += elapsed;
+        if (g_fall.eventGapMs > CONTINUITY_GRACE_MS) {
+            g_fall.eventTiltMs = 0;
+            g_fall.eventGapMs = 0;
         }
     }
 
-    /* 2 秒后确认跌倒 */
-    g_fall.timer++;
-    if (g_fall.timer >= CONFIRM_TICKS) {
-        g_fall.state = ST_ALARMED;
-        CANE_LOGI("Fall", "FALL CONFIRMED! Triggering alarm");
-        if (alarm_get_level() != ALARM_SOS) {
-            alarm_set_level(ALARM_IMPACT);
-        }
+    if (g_fall.eventTiltMs >= EVENT_CONFIRM_MS) {
+        confirm_fall("EVENT_1.5S");
+        return;
+    }
+    if (g_fall.stateElapsedMs >= EVENT_WINDOW_MS) {
+        CANE_LOGI("Fall", "event posture window expired delta=%.1f accumulated=%ums",
+            g_fall.postureDelta, (unsigned)g_fall.eventTiltMs);
+        clear_event_candidate();
     }
 }
 
 static void process_alarmed(void)
 {
-    /* 由用户按键取消报警后自动重置 */
     if (alarm_get_level() == ALARM_NONE) {
-        g_fall.state = ST_IDLE;
-        g_fall.timer = 0;
-        CANE_LOGI("Fall", "Alarm cleared, back to IDLE");
+        reset_all_candidates();
+        g_rearm_required = true;
+        g_rearm_upright_ms = 0;
+        CANE_LOGI("Fall", "alarm cleared; return upright to rearm");
     }
 }
 
-/* ---------- 公开 API ---------- */
+static bool process_rearm(uint32_t elapsed)
+{
+    if (!g_rearm_required) {
+        return true;
+    }
+    if (stable_gravity() && g_fall.postureDelta <= UPRIGHT_DEG) {
+        g_rearm_upright_ms += elapsed;
+        if (g_rearm_upright_ms >= REARM_UPRIGHT_MS) {
+            g_rearm_required = false;
+            g_rearm_upright_ms = 0;
+            CANE_LOGI("Fall", "detector rearmed after upright confirmation");
+            return true;
+        }
+    } else {
+        g_rearm_upright_ms = 0;
+    }
+    return false;
+}
 
 void fall_detect_init(void)
 {
-    mpu6050_init();
-    g_fall.state = ST_IDLE;
-    g_fall.timer = 0;
-    CANE_LOGI("FallDetect", "init OK");
+    g_mpu_initialized = mpu6050_init();
+    g_fall = (FallCtx){.state = ST_IDLE};
+    g_mag_filtered = 1.0f;
+    g_posture_reference_ready = g_mpu_initialized &&
+        mpu6050_get_stationary_reference(g_upright_unit);
+    g_sensor_ready = g_posture_reference_ready;
+    g_gravity_unit[0] = g_upright_unit[0];
+    g_gravity_unit[1] = g_upright_unit[1];
+    g_gravity_unit[2] = g_upright_unit[2];
+    g_rearm_required = false;
+    g_rearm_upright_ms = 0;
+    g_invalid_sample_ms = 0;
+    g_diag_sample_count = 0;
+    g_last_tick = LOS_TickCountGet();
+    CANE_LOGI("FallDetect", "init %s reference=(%.2f,%.2f,%.2f)",
+        g_posture_reference_ready ? "OK" : "FAILED",
+        g_upright_unit[0], g_upright_unit[1], g_upright_unit[2]);
 }
 
 void fall_detect_tick(void)
 {
-    /* 每个 tick 更新加速度和姿态，供跌倒检测、LCD、防跌倒预警共用 */
-    read_magnitude();
-    read_angles();
+    uint32_t elapsed = elapsed_ms();
 
-    /* 状态机 */
-    switch (g_fall.state) {
-        case ST_IDLE:       process_idle();        break;
-        case ST_FREE_FALL:  process_free_fall();   break;
-        case ST_IMPACT:     process_impact();      break;
-        case ST_PRE_ALARM:  process_pre_alarm();   break;
-        case ST_ALARMED:    process_alarmed();     break;
+    if (!g_mpu_initialized) {
+        g_sensor_ready = false;
+        return;
+    }
+    if (!read_sample()) {
+        g_invalid_sample_ms += elapsed;
+        if (g_invalid_sample_ms > INVALID_SAMPLE_GRACE_MS) {
+            if (g_sensor_ready) {
+                CANE_LOGE("Fall", "sensor invalid for %ums; candidates reset",
+                    (unsigned)g_invalid_sample_ms);
+            }
+            g_sensor_ready = false;
+            reset_all_candidates();
+        }
+        g_fall.rawState = (int)g_fall.state;
+        return;
+    }
+    if (g_invalid_sample_ms > 0U) {
+        CANE_LOGI("Fall", "sensor recovered after %ums gap",
+            (unsigned)g_invalid_sample_ms);
+        g_invalid_sample_ms = 0;
+    }
+    g_sensor_ready = g_posture_reference_ready;
+
+    if (!g_posture_reference_ready) {
+        reset_all_candidates();
+        g_fall.rawState = (int)g_fall.state;
+        return;
     }
 
+    if (!process_rearm(elapsed)) {
+        g_fall.rawState = (int)g_fall.state;
+        return;
+    }
+
+    if (g_fall.state == ST_ALARMED) {
+        process_alarmed();
+        g_fall.rawState = (int)g_fall.state;
+        return;
+    }
+
+    process_fallback(elapsed);
+    if (g_fall.state == ST_ALARMED) {
+        g_fall.rawState = (int)g_fall.state;
+        return;
+    }
+
+    switch (g_fall.state) {
+        case ST_IDLE:       process_idle(elapsed);       break;
+        case ST_FREE_FALL:  process_free_fall(elapsed);  break;
+        case ST_IMPACT:     process_impact(elapsed);     break;
+        case ST_PRE_ALARM:  process_pre_alarm(elapsed);  break;
+        case ST_TILT_CHECK: clear_event_candidate();     break;
+        case ST_ALARMED:    break;
+    }
     g_fall.rawState = (int)g_fall.state;
 }
 
@@ -231,15 +441,32 @@ bool fall_detect_is_fallen(void)
     return g_fall.state == ST_ALARMED;
 }
 
-/* 导出最新数据供显示和打印 */
-/* 注意：mag 是滤波值，magRaw 是原始值（IMPACT 判定用） */
+bool fall_detect_sensor_ready(void)
+{
+    return g_sensor_ready;
+}
+
 void fall_detect_get_data(short accel[3], float *mag, float *magRaw,
                           float *pitch, float *roll, int *state)
 {
-    if (accel)  { accel[0] = g_fall.rawAccel[0]; accel[1] = g_fall.rawAccel[1]; accel[2] = g_fall.rawAccel[2]; }
-    if (mag)    *mag    = g_fall.accelMag;
-    if (magRaw) *magRaw = g_fall.accelMagRaw;
-    if (pitch)  *pitch  = g_fall.pitch;
-    if (roll)   *roll   = g_fall.roll;
-    if (state)  *state  = g_fall.rawState;
+    if (accel) {
+        accel[0] = g_fall.rawAccel[0];
+        accel[1] = g_fall.rawAccel[1];
+        accel[2] = g_fall.rawAccel[2];
+    }
+    if (mag) {
+        *mag = g_fall.accelMag;
+    }
+    if (magRaw) {
+        *magRaw = g_fall.accelMagRaw;
+    }
+    if (pitch) {
+        *pitch = g_fall.pitch;
+    }
+    if (roll) {
+        *roll = g_fall.roll;
+    }
+    if (state) {
+        *state = g_fall.rawState;
+    }
 }

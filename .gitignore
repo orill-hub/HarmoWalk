@@ -10,3 +10,9 @@ build/
 # OS
 Thumbs.db
 .DS_Store
+
+# HarmoWalk local configuration (never commit)
+vendor/isoftstone/rk2206/samples/smart_cane/include/cane_profile.local.h
+android/SmartCaneApp/secrets.properties
+android/SmartCaneApp/*.jks
+android/SmartCaneApp/*.keystore

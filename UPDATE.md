@@ -29,7 +29,7 @@ This is a passive local alarm system. It starts and stops according to distance.
 - `40cm < distance <= 80cm`: `ALARM_MED`, medium red blink + medium buzzer.
 - `distance <= 40cm`: `ALARM_HIGH`, fast red blink + fast buzzer.
 - If ultrasonic data is invalid or distance is above 120cm for 1 second, the obstacle alarm clears.
-- LOW/MED/HIGH are local obstacle reminders and are not uploaded to MQTT.
+- LOW/MED/HIGH are local obstacle reminders and are not uploaded to NOT_CONFIGURED.
 
 ### IMPACT
 
@@ -37,21 +37,21 @@ This is a passive local alarm system. It starts and stops according to distance.
 - Current test trigger: one `acc < 0.35g` sample triggers IMPACT.
 - Output: keeps the old HIGH rhythm, buzzer, vibration, and red LED behavior.
 - Cancel: long press any ADC key for about 3 seconds.
-- MQTT: uploaded as `"alarm":"IMPACT"`.
+- NOT_CONFIGURED: uploaded as `"alarm":"IMPACT"`.
 
 ### SOS
 
 - Trigger: long press any ADC key for about 3 seconds while not already in IMPACT/SOS.
 - Cancel: long press any ADC key for about 3 seconds while SOS is active.
 - Output: original SOS rhythm remains unchanged.
-- MQTT: uploaded as `"alarm":"SOS"`.
+- NOT_CONFIGURED: uploaded as `"alarm":"SOS"`.
 
-### MQTT
+### NOT_CONFIGURED
 
-- Broker: `10.199.232.249`
+- Broker: `192.0.2.1`
 - Port: `1883`
 - Username/password: empty
-- Topic: `rk2206/alarm`
+- Topic: `harmowalk/demo/alarm`
 - Uploaded events: IMPACT and SOS only.
 - Local ultrasonic LOW/MED/HIGH is not uploaded.
 
@@ -59,7 +59,7 @@ Payload:
 
 ```json
 {
-  "device": "rk2206",
+  "device": "HARMOWALK-DEMO-ONLY",
   "alarm": "IMPACT",
   "tick": 123456
 }
@@ -85,7 +85,7 @@ Example:
 - Ultrasonic LOW/MED/HIGH thresholds and passive 1-second clear.
 - IMPACT long-press cancel.
 - SOS long-press trigger and long-press cancel.
-- MQTT receives only IMPACT/SOS.
+- NOT_CONFIGURED receives only IMPACT/SOS.
 
 ## Later Optimization
 
@@ -95,5 +95,5 @@ Example:
 ## 2026-06-28 Push Checkpoint
 
 - Branch prepared for GitHub push: `codex/wifi-mqtt-next`.
-- Current MQTT upload policy remains event-only: upload `IMPACT` and `SOS`; do not upload periodic `OFF` status or local ultrasonic LOW/MED/HIGH.
+- Current NOT_CONFIGURED upload policy remains event-only: upload `IMPACT` and `SOS`; do not upload periodic `OFF` status or local ultrasonic LOW/MED/HIGH.
 - Current Android/backend planning note: server APIs, device binding, alarm history, and real-time App delivery are not implemented yet in this repo.

@@ -14,8 +14,10 @@ static_library("smart_cane") {
         "drivers/mpu6050/mpu6050.c",
         "drivers/fall_detect/fall_detect.c",
         "drivers/body_sensor/body_sensor.c",
+        "drivers/su03t/su03t.c",
         "drivers/gps/gps.c",
         "drivers/ultrasonic/ultrasonic.c",
+        "drivers/nfc_tag/nfc_tag.c",
         "drivers/network/cane_network.c",
     ]
 
