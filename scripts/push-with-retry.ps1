@@ -19,8 +19,17 @@ function Test-GitHubConnectivity {
         return $false
     }
 
-    $remoteResult = & git -C $Repository -c "safe.directory=$Repository" ls-remote --heads $Remote "refs/heads/$Branch" 2>&1
-    if ($LASTEXITCODE -ne 0) {
+    $previousErrorActionPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $remoteResult = & git -C $Repository -c "safe.directory=$Repository" ls-remote --heads $Remote "refs/heads/$Branch" 2>&1
+        $remoteExitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
+
+    if ($remoteExitCode -ne 0) {
         Write-Warning "git ls-remote failed: $($remoteResult -join ' ')"
         return $false
     }
@@ -64,14 +73,32 @@ for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
     }
 
     Write-Host "Pushing $branch without force..."
-    $pushResult = & git -C $Repository -c "safe.directory=$Repository" push $Remote "HEAD:refs/heads/$branch" 2>&1
-    if ($LASTEXITCODE -ne 0) {
+    $previousErrorActionPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $pushResult = & git -C $Repository -c "safe.directory=$Repository" push $Remote "HEAD:refs/heads/$branch" 2>&1
+        $pushExitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
+
+    if ($pushExitCode -ne 0) {
         Write-Warning "git push failed: $($pushResult -join ' ')"
         continue
     }
 
-    $remoteLine = & git -C $Repository -c "safe.directory=$Repository" ls-remote --heads $Remote "refs/heads/$branch" 2>&1
-    if ($LASTEXITCODE -ne 0) {
+    $previousErrorActionPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $remoteLine = & git -C $Repository -c "safe.directory=$Repository" ls-remote --heads $Remote "refs/heads/$branch" 2>&1
+        $remoteExitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
+
+    if ($remoteExitCode -ne 0) {
         Write-Warning "Push completed, but remote SHA verification failed: $($remoteLine -join ' ')"
         continue
     }
